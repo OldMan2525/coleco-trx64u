@@ -17,6 +17,8 @@
 #define CV_CART_PAGES   0x0A5          // b5:0 (cartridge bytes - 1) >> 14 (3 and up: MegaCart paging)
 #define CV_FRAMES       0x0A8          // 16 bit
 #define CV_BANK         0x0B0          // b3:0 the 16 KB behind the ROM aperture
+#define CV_PAD1         0x0F4          // 16 bit, low byte first, the high byte commits: the USB pad of player 1 (pad.h); bit n = coleco.cc pad_names[n]
+#define CV_PAD2         0x0F6
 #define CV_FB_LATEST    0x0C0          // b7 valid, b1:0 the buffer of the newest complete frame
 #define CV_FRAME_SEQ    0x0C1
 #define CV_FB_BASE      0x0C4          // 32 bit, DDR2 byte address of buffer 0 (reset value 0x01D00000)

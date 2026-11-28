@@ -14,6 +14,8 @@
 //   0A5 CART_PAGES RW b5:0 (cartridge size - 1) / 16 KB, as the MiSTer top's cart_pages (3, 7, 15, 31, 63 = MegaCart)
 //   0A8-0A9 FRAMES    R   VDP frame counter (low 16 bits)
 //   0B0 BANK     RW   b3:0 the 16 KB placed behind the app's ROM aperture (coleco_win.v): 0 BIOS, 1 VRAM, 2-3 RAM, 4-7 cartridge
+//   0F4-0F5 PAD1, 0F6-0F7 PAD2  RW  the USB pad of player 1 / 2 (the app's pad service, coreapp/src/pad.h), 16 bit, low byte first, the
+//                    high byte commits: 0 up, 1 down, 2 left, 3 right, 4 left fire, 5 right fire, 6 *, 7 #, 8..15 keypad 1..8 (1 = pressed)
 //   0C0 FB_LATEST R   b7 valid, b1:0 the buffer of the newest complete frame
 //   0C1 FRAME_SEQ R   8 bit counter that changes with every complete frame
 //   0C2-0C3 FB_OVERRUNS R
@@ -45,6 +47,8 @@ module coleco_regs (
     output wire        sg1000,
     output wire [5:0]  cart_pages,
     output wire [3:0]  bank,
+    output wire [15:0] pad1,
+    output wire [15:0] pad2,
     output wire [31:0] fb_base,
     output wire [31:0] fb_stride,
     input  wire [7:0]  status,
@@ -58,6 +62,8 @@ module coleco_regs (
     reg        swap_r = 1'b0, sg_r = 1'b0;
     reg [5:0]  pages_r = 6'd1;
     reg [3:0]  bank_r = 4'd0;
+    reg [7:0]  pad1_lo = 8'd0, pad2_lo = 8'd0;
+    reg [15:0] pad1_r = 16'd0, pad2_r = 16'd0;
     reg [31:0] base_r = 32'h01D00000;
     reg [31:0] stride_r = 32'h00100000;
     reg [7:0]  irq_en = 8'd0, cause = 8'd0;
@@ -82,6 +88,8 @@ module coleco_regs (
     assign sg1000 = sg_r;
     assign cart_pages = pages_r;
     assign bank = bank_r;
+    assign pad1 = pad1_r;
+    assign pad2 = pad2_r;
     assign fb_base = base_r;
     assign fb_stride = stride_r;
     assign ack = ack_r;
@@ -112,6 +120,10 @@ module coleco_regs (
                 12'h0A3: sg_r <= wdata[0];
                 12'h0A5: pages_r <= wdata[5:0];
                 12'h0B0: bank_r <= wdata[3:0];
+                12'h0F4: pad1_lo <= wdata;
+                12'h0F5: pad1_r <= {wdata, pad1_lo};
+                12'h0F6: pad2_lo <= wdata;
+                12'h0F7: pad2_r <= {wdata, pad2_lo};
                 12'h0C4: base_r[7:0] <= wdata;
                 12'h0C5: base_r[15:8] <= wdata;
                 12'h0C6: base_r[23:16] <= wdata;
@@ -156,6 +168,10 @@ module coleco_regs (
                 12'h0A8: q <= f_q[7:0];
                 12'h0A9: q <= f_q[15:8];
                 12'h0B0: q <= {4'd0, bank_r};
+                12'h0F4: q <= pad1_r[7:0];
+                12'h0F5: q <= pad1_r[15:8];
+                12'h0F6: q <= pad2_r[7:0];
+                12'h0F7: q <= pad2_r[15:8];
                 12'h0C0: q <= l_q;
                 12'h0C1: q <= n_q;
                 12'h0C2: q <= o_q[7:0];

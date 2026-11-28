@@ -26,6 +26,11 @@ UNVERIFIED ASSUMPTIONS (check on the first run)
   * Vivado accepts the VHDL as VHDL-2008 (read_vhdl -vhdl2008; GHDL --std=08 elaborates and synthesises it).
   * Controls: player 1 = C64 joystick port 2 (setting swaps); keypad 0-9 = digit keys, * = '*' or F1, # = pound or F3;
     right button = SPACE (P1) / RIGHT SHIFT (P2). P2 has no keypad.
+  * USB pads (as the SNES core: app pad service, registers 0F4-0F7): pad 1 = player 1, pad 2 = player 2, ORed with the joysticks and keys.
+    Default map by position (Xbox: A left fire, B right fire, X 1, Y 2, LB 3, RB 4, Start *, Back #); keypad 5-8 via Settings > Input >
+    "Map buttons, pad N" (9 and 0 stay on the C64 keyboard). Not yet tried on the board.
+  * Title screen (setting, default Skip): the loader turns the cartridge header AA 55 into 55 AA (a MegaCart's: in its last 16 KB), so the
+    BIOS starts the game at once. If a game shows garbage or will not start, set "Title screen" to Show and load it again.
   * Picture crop X0=6 (sim shows 7 px left / 9 px right border: may want X0=5), audio scale/level by ear.
   * Use System Mode NTSC (the VDP is the NTSC part; other modes run at the right speed but the 60 Hz picture judders).
   * BIOS file names searched on the stick: coleco.rom, colecovision.rom, bios.col, colecobios.rom, boot.rom (8192 bytes).
