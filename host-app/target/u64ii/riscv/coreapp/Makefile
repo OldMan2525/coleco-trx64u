@@ -220,6 +220,7 @@ SRCS_CC	 =  u64ii_init.cc \
 			cpc_disk.cc \
 			vc20.cc \
 			c264.cc \
+			coleco.cc \
 			pet.cc \
 			c128.cc \
 			c64scpu.cc \
