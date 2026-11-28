@@ -1,7 +1,8 @@
 // The ColecoVision descriptor (generic application). The BIOS (8 KB, from the stick, never in the repository) goes through the 16 KB ROM aperture
 // with BANK 0; a cartridge image (.col / .rom / .bin, up to 64 KB, MegaCart paging from 64 KB) or an SG-1000 image (.sg, up to 48 KB) goes
-// through BANK 4-7, padded with 0xFF, read back, then the machine is reset. Settings: RAM size (1 KB, 8 KB, 32 KB for the Super Game Module)
-// and the joystick ports. The register block is cores/coleco/rtl/trx/coleco_regs.v.
+// through BANK 4-7, padded with 0xFF, read back, then the machine is reset. Settings: RAM size (1 KB, 8 KB, 32 KB for the Super Game Module),
+// the joystick ports, the USB pads' map, and the BIOS title screen (skipped by default: the loader turns the cartridge's AA 55 header into 55 AA,
+// the test-cartridge header the BIOS starts at once; the image file is not changed). USB pads (pad.h): a 16-bit word per player in CV_PAD1/2. The register block is cores/coleco/rtl/trx/coleco_regs.v.
 #include "hk_defaults.h"
 #include "ctx.h"
 #include "memops.h"
@@ -9,10 +10,12 @@
 #include "engines.h"
 #include "coleco_regs.h"
 #include "cores.h"
+#include "pad.h"
 #include <stdio.h>
 #include <string.h>
 
 struct ColecoState {
+    bool show_title;                           // setting "Title screen": 0 Skip (default), 1 Show
     bool cart;
     bool sg;
     char cart_name[56];
@@ -34,10 +37,25 @@ static const char *const ram_names[] = { "1 KB (ColecoVision)", "8 KB", "32 KB (
 static const char *const joy_names[] = { "Player 1 = port 2", "Player 1 = port 1" };
 static const RegBind b_ram = { CV_RAM_MODE, 0, 3, 0 };
 static const RegBind b_joy = { CV_JOY_SWAP, 0, 1, 0 };
-static const Setting settings[2] = {
+static const char *const padmap_names[] = { "Default", "Custom" };
+static const char *const title_names[] = { "Skip", "Show" };
+static const ArgSpec int01_arg[] = { ARG_INT("value", 0, 1) };
+static int op_title(CoreCtx *c, const OpArgs &a, OpOut &) { cv_state(c)->show_title = a.i(0) == 1; return OPE_OK; }
+static const Setting settings[4] = {
     { KEY_RAM, ram_names, 3, 0, WHEN_RESET, 0, &b_ram, 0, 0, 0, 0, "RAM" },
     { "Joystick ports", joy_names, 2, 0, WHEN_LIVE, 0, &b_joy },
+    { "Pad map", padmap_names, 2, 0, WHEN_LIVE, "pad.set_map" },
+    { "Title screen", title_names, 2, 0, WHEN_LIVE, "coleco.set_title" },
 };
+
+// ---- the USB pads (pad.h) ----------------------------------------------------------------------------------------------------------
+// bit n of CV_PAD1/2 (cores/coleco/rtl/trx/coleco_ctrl.v). Default map, by position (an Xbox pad: A left fire, B right fire, X 1, Y 2, LB 3,
+// RB 4, Start *, Back #); 5..8 have no default and can be given buttons with "Map buttons"; 9 and 0 are on the C64 keyboard.
+static const char *const pad_names[16] = { "Up", "Down", "Left", "Right", "Left fire", "Right fire", "*", "#",
+                                           "1", "2", "3", "4", "5", "6", "7", "8" };
+static const uint8_t pad_def[16] = { PAD_SRC_UP, PAD_SRC_DOWN, PAD_SRC_LEFT, PAD_SRC_RIGHT, PAD_D3_BOTTOM, PAD_D3_RIGHT, PAD_D3_START, PAD_D3_SELECT,
+                                     PAD_D3_LEFT, PAD_D3_TOP, PAD_D3_L, PAD_D3_R, PAD_SRC_NONE, PAD_SRC_NONE, PAD_SRC_NONE, PAD_SRC_NONE };
+static const PadSpec pad_spec = { { CV_PAD1, CV_PAD2 }, 16, pad_names, pad_def };
 
 // ---- the 16 KB aperture ----------------------------------------------------------------------------------------------------------
 static int put_bank(CoreCtx *c, int bank, const uint8_t *data, uint32_t n, const char *role, char *msg, int msglen)
@@ -129,6 +147,16 @@ static int cart_load(CoreCtx *c, const char *path, char *msg, int msglen)
         snprintf(msg, msglen, "cannot read %s (the medium is gone?)", path);
         return 1;
     }
+    // the title screen: the BIOS reads the header at 8000h (AA 55 = title screen, 55 AA = start at once); a MegaCart's 8000h is its last 16 KB
+    uint32_t pages = (n - 1) >> 14;
+    bool mega = !sg && (pages == 3 || pages == 7 || pages == 15 || pages == 31 || pages == 63);
+    uint32_t hdr = mega ? pages << 14 : 0;
+    bool skipped = false;
+    if (!sg && !st->show_title && hdr + 1 < n && img[hdr] == 0xAA && img[hdr + 1] == 0x55) {
+        img[hdr] = 0x55;
+        img[hdr + 1] = 0xAA;
+        skipped = true;
+    }
     if (cart_put(c, img, n, msg, msglen)) {
         return 1;
     }
@@ -141,8 +169,8 @@ static int cart_load(CoreCtx *c, const char *path, char *msg, int msglen)
     snprintf(st->cart_path, sizeof(st->cart_path), "%s", path);
     c->program_loaded = true;
     mount_notify(c, 0);
-    printf("[coleco] %s image %s, %u bytes, pages %u; reset\n", sg ? "SG-1000" : "cartridge", st->cart_name, (unsigned)n,
-           (unsigned)((n - 1) >> 14));
+    printf("[coleco] %s image %s, %u bytes, pages %u%s; reset\n", sg ? "SG-1000" : "cartridge", st->cart_name, (unsigned)n,
+           (unsigned)pages, skipped ? ", title screen skipped" : "");
     return boot_cold_reset(c, msg, msglen);
 }
 static int op_cart_load(CoreCtx *c, const OpArgs &a, OpOut &o) { return cart_load(c, a.s(0), o.msg, o.msglen) ? OPE_FAILED : OPE_OK; }
@@ -188,10 +216,12 @@ static const FileType filetypes[4] = {
     { ".sg", sg_actions, 1 },
 };
 
-static const Task tasks[3] = {
+static const Task tasks[5] = {
     { "Reset", "machine.cold_reset", 0, 0, true },
     { "Reload ROMs, reset", "machine.reload_roms", 0, 0, true },
     { "Eject cartridge", "coleco.cart_eject", 0, 0, true },
+    { "Map buttons, pad 1", "menu.pad_map_1", 0, 0, false, 0, 0, false, 0, "input" },
+    { "Map buttons, pad 2", "menu.pad_map_2", 0, 0, false, 0, 0, false, 0, "input" },
 };
 
 static const MediaSlot media[] = {
@@ -208,10 +238,11 @@ static void cv_register(OpRegistry &r)
     r.add_op("coleco.put_bios", rom_arg, 1, op_put_bios);
     r.add_op("coleco.cart_load", path_arg, 1, op_cart_load);
     r.add_op("coleco.cart_eject", 0, 0, op_cart_eject);
+    r.add_op("coleco.set_title", int01_arg, 1, op_title);
     r.add_state("coleco.cartridge", cart_name);
 }
 
-static const char *const caps[] = { "cartridge" };
+static const char *const caps[] = { "cartridge", "pad" };
 
 extern const CoreDesc coleco_desc;
 const CoreDesc coleco_desc = {
@@ -223,18 +254,18 @@ const CoreDesc coleco_desc = {
     "ColecoVision Settings",
     1,
     roms, 1,
-    settings, 2,
-    tasks, 3,
+    settings, 4,
+    tasks, 5,
     filetypes, 4,
     media, 1,
     // 272 x 236 (the VDP's 256 x 192 with its border) shown 3 x 3 (816 x 708), centred on 1920 x 1080
     { CV_FB_W, CV_FB_H, 3, 552, 186, CV_FB_ADDR, CV_FB_STRIDE_BYTES, 4, CV_FB_LATEST, CV_FRAME_SEQ, CV_FB_BASE, CV_FB_STRIDE },
     { CV_STATUS, CV_ST_HELD, 200 },
     cv_init, cv_release, 0, 20,
-    0, 0, false,
+    "pad.poll", 16, false,                    // the USB pads' words every 16 ms (pad_ops.cc)
     0, 0,
     cv_register,
-    caps, 1,
+    caps, 2,
     false, false, 0, 0, 0, 0, 0, 0, 0,
     0,                                         // type_op
     "coleco.cart_load",                        // run_op
@@ -243,7 +274,7 @@ const CoreDesc coleco_desc = {
     0, 0,                                      // menu_rec, menu_rec_n
     0,                                         // core_id
     0, 0,                                      // report_regs, n
-    0, false, 0, 0, false,                     // rawkeys, own_volume, pad, live_ms, menu_first
+    0, false, &pad_spec, 0, false,             // rawkeys, own_volume, pad, live_ms, menu_first
     0, 0,                                      // media_flush, media_pending
     &mount_slots,
     &hk_console,
