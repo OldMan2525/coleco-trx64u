@@ -1,0 +1,23 @@
+# ROMs / BIOS / cartridges: never commit
+*.rom
+*.bin
+*.col
+*.sg
+*.sc
+*.mif
+*.zip
+*.img
+cores/coleco/roms/
+cores/coleco/sim/rom/
+# build outputs
+*.bit
+*.dcp
+*.cor
+*.cfw
+*.jou
+*.log
+*.rpt
+.Xil/
+build_*/
+coleco-synth-out/
+dist/
