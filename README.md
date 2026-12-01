@@ -22,8 +22,11 @@ Tag `vX.Y.Z` = built and tested against host `X.Y.Z`. Host upgrades get a branch
 pre-releases use `vX.Y.Z-rc.N`.
 
 ## Credits and licence
-See [CREDITS.md](CREDITS.md). Licence: GPL-3.0-or-later ([LICENSE](LICENSE)). Reasoning: the vendored console files carry BSD-style
-per-file headers (GPL-compatible, kept as is); upstream's `cores/coleco/rtl/src/COPYING` (GPL-2.0) covers the MiSTer top level, which is
-not vendored; and three of our glue files are adapted from the host project's GPL-3.0-or-later `c264` core, which a GPL-2.0-only
-licence could not carry. The GPL-3 text is the standard text from the host repository root. Every vendored file keeps its own notice.
-TODO(user): confirm with Alex that reuse of his `c264` glue files under GPL-3.0-or-later is fine, and that you are happy with this licence.
+See [CREDITS.md](CREDITS.md), [NOTICE](cores/coleco/rtl/NOTICE) and [PROVENANCE.md](PROVENANCE.md) (upstream URL and commit, header terms, changes and
+sha256 of every pristine upstream file). Licence: **GPL-3.0-or-later** ([LICENSE](LICENSE)). The vendored console files carry BSD-style per-file headers
+(GPL-compatible, kept as is); upstream's `cores/coleco/rtl/src/COPYING` (GPL-2.0) covers the MiSTer top level, which is not vendored; three glue files are
+adapted from the host project's GPL-3.0-or-later `c264` core (Alex Damhuis confirmed their reuse under GPL-3.0-or-later). Every vendored file keeps its own notice.
+
+## No ROMs
+`tools/check_no_roms.sh` checks that no ROM content is tracked (run it before every release and on every `.cor`). It passes on this tree.
+Rights holders who see a problem with any part listed here: please contact us, and we remove the part concerned.
