@@ -112,7 +112,11 @@ module top #(
     output wire [0:0]  ddr2_ck_p, ddr2_ck_n, ddr2_cke, ddr2_cs_n, ddr2_odt,
     output wire [1:0]  ddr2_dm,
     output wire        BLING_LED,           // keyboard LEDs, WS2812 chain
-    output wire        LED_DATA, LED_CLOCK  // case LED strip, WS2812 or APA102
+    output wire        LED_DATA, LED_CLOCK, // case LED strip, WS2812 or APA102
+    // The A/V port's THS8136 DAC, RGB or S-Video and composite from the scan-out of the frame buffer (av_rgb.v in hdmi_out.v, av_port inside).
+    // Three 8 bit words in the names map, MSB first (T259 5: AVID_R composite or R, AVID_G luma or G, AVID_B chroma or B; balls: mono/avid_pins.xdc)
+    output wire [9:2]  AVID_R, AVID_G, AVID_B,
+    output wire        AVID_CLK, AVID_SYNCn, AVID_FB
 );
     // T79 effective decouple (sys_clk): the JTAG bit (dc_jtag, declared below) or the app's request
     // (ultimate_sys 0x10060620 bit 0, cpu_clk, 2-FF synchronised). Every user below uses this one.
@@ -861,11 +865,12 @@ module top #(
     wire scl_low, sda_low, i2c_done;
     wire mc_cdce_v60;
     // (the sequencer is cdce_mode in hdmi_out.v: the PLL registers of the HDMI mode, T164 WP8)
-    // After the synthesizers, the keyboard scan takes the buses over. Which of
-    // the three buses the keyboard expander sits on differs between board
-    // versions (Gideon's bootloader swaps them by board revision), so the scan
-    // runs on all three at once: the buses are open drain, the expander answers
-    // on its own one and the others stay high.
+    // The synthesizer master drives the 1.8 V and the HDMI bus until i2c_done (the
+    // two PLLs change between those two with the board revision: u64ii_init.cc,
+    // hw_version 0x15). After i2c_done the keyboard scan has the 1.8 V bus only:
+    // the keyboard expander 0x21 is there on every revision (u64ii_init.cc writes
+    // it on I2C_CHANNEL_1V8 with no condition). The HDMI bus (the monitor's DDC)
+    // and the 3.3 V bus are released, as before the scan ran (T253 D1).
     wire kb_scl_low, kb_sda_low, sda18_in, sdahd_in, sda33_in;
     wire bus_scl_low = i2c_done ? kb_scl_low : scl_low;
     wire bus_sda_low = i2c_done ? kb_sda_low : sda_low;
@@ -877,9 +882,9 @@ module top #(
     // The app's master has them while it owns them (app_i2c.v: claimed with
     // scan_enable 0 once the keyboard scan stands between two transactions).
     wire [2:0]  scl_lo = ovr ? i2c_ovr[2:0] : (ai2c_own & i2c_done) ? ai2c_scl_lo :
-                         {i2c_done & kb_scl_low, bus_scl_low, bus_scl_low};
+                         {1'b0, ~i2c_done & scl_low, bus_scl_low};
     wire [2:0]  sda_lo = ovr ? i2c_ovr[5:3] : (ai2c_own & i2c_done) ? ai2c_sda_lo :
-                         {i2c_done & kb_sda_low, bus_sda_low, bus_sda_low};
+                         {1'b0, ~i2c_done & sda_low, bus_sda_low};
     wire scl18_in, sclhd_in, scl33_in;
     IOBUF b_scl18 (.IO(I2C18_SCL), .I(1'b0), .T(~scl_lo[0]), .O(scl18_in));
     IOBUF b_sda18 (.IO(I2C18_SDA), .I(1'b0), .T(~sda_lo[0]), .O(sda18_in));
@@ -887,7 +892,7 @@ module top #(
     IOBUF b_sdahd (.IO(HDMI_SDA),  .I(1'b0), .T(~sda_lo[1]), .O(sdahd_in));
     IOBUF b_scl33 (.IO(I2C33_SCL), .I(1'b0), .T(~scl_lo[2]), .O(scl33_in));
     IOBUF b_sda33 (.IO(I2C33_SDA), .I(1'b0), .T(~sda_lo[2]), .O(sda33_in));
-    wire kb_sda_in = sda18_in & sdahd_in & sda33_in;
+    wire kb_sda_in = sda18_in;                  // the expander answers on the 1.8 V bus only (T253 D1)
     app_i2c ai2c (
         .clk(cpu_clk), .rst(cpu_rst), .we(ai2c_we), .re(ai2c_re), .addr(ai2c_addr),
         .wdata(ai2c_wdata), .rdata(ai2c_rdata), .scan_en(ai2c_scan),
@@ -1397,6 +1402,8 @@ module top #(
     // (vic_scaler on the timing's counters), the menu overlay, the pixel layer, the freeze text, the encoder, the TMDS bit repeater and the
     // GTPs. c64_type 0: no DFX core ships on the VIC path (T164 Q4), so the request is not held to the System Mode's family.
     wire        gt_ready, video_locked_s;
+    wire        l2_av_hs, l2_av_vs, l2_av_cfg60;
+    wire        av_v60;                     // the machine's rate (sys_clk domain, quasi static): the standard of the A/V port's scan-out
     hdmi_out #(.SMOOTH(1)) hout (
         .clk50(clk50), .cpu_clk(cpu_clk), .sys_clk(sys_clk),
         .cdce_rst(por_rst | ~clocks_ok), .gt_rst(gt_rst), .c64_type(1'b0), .fam_v60(mc_cdce_v60), .core_decouple(core_decouple),
@@ -1414,9 +1421,28 @@ module top #(
         .tx_cram_addr(tx_cram_addr), .cram_grant(!win_cram_use), .cram_rdata(cram_rdata),
         .pix_color(pix_color), .pix_x(pix_x), .pix_y(pix_y), .v60(v60), .scanlines(scanlines),
         .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata), .x_text(x_text),
-        .snd_hold(snd_hold), .snd_tgl(snd_tgl),
+        .snd_hold(snd_hold), .snd_tgl(snd_tgl), .vmode_sys(vmode_sys),
+        .av_r(AVID_R), .av_g(AVID_G), .av_b(AVID_B), .av_syn_n(AVID_SYNCn), .av_fb(AVID_FB), .av_v60(av_v60),
         .gt_ready(gt_ready), .video_locked_s(video_locked_s), .hdmi_meas(hdmi_meas_s)
     );
+
+    // ---- the A/V port (the THS8136 DAC: RGB, or S-Video and composite at once): hdmi_out's av_rgb scans the frame buffer out at all times (T259 D30), the
+    // words are its I/O flops. The mode is mode_req's 0x4F0A b1:0. PAL or NTSC is the machine's rate: fewer than 288 lines from one vertical sync to
+    // the next = 60 Hz (the PPU's raw syncs from layer 2, taken into sys_clk through two flops; before the first frame the Console type's rate stands, av_rate); the subcarrier comes from sys_clk, the System Mode's
+    // clock (vmode_sys). The DAC takes the words on its CLK, the inverted sys_clk, half a clock later.
+    (* ASYNC_REG = "TRUE" *) reg [1:0] av_hs_s = 2'd0, av_vs_s = 2'd0;
+    reg         av_hs_d = 1'b0, av_vs_d = 1'b0;
+    reg  [9:0]  av_lines = 10'd0;
+    always @(posedge sys_clk) begin
+        av_hs_s <= {av_hs_s[0], l2_av_hs}; av_vs_s <= {av_vs_s[0], l2_av_vs};
+        av_hs_d <= av_hs_s[1]; av_vs_d <= av_vs_s[1];
+        if (av_vs_s[1] && !av_vs_d) begin av_lines <= 10'd0; end
+        else if (av_hs_s[1] && !av_hs_d && av_lines != 10'h3FF) av_lines <= av_lines + 10'd1;
+    end
+    // T259 D34: until the PPU has shown a frame (it sits in reset with no cartridge) the standard is the Console type's rate, then the measured one
+    av_rate rate (.clk(sys_clk), .cfg60(l2_av_cfg60), .vs_edge(av_vs_s[1] && !av_vs_d), .meas60(av_lines < 10'd288), .v60(av_v60));
+    ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) fwd_avid (.Q(AVID_CLK), .C(sys_clk), .CE(1'b1),
+        .D1(1'b0), .D2(1'b1), .R(1'b0), .S(1'b0));
 
     // ---- analog audio: the same SID samples to the codec over I2S -------------
     wire i2s_bclk, i2s_lrck, i2s_data, i2s_spk;
@@ -1874,7 +1900,8 @@ module top #(
         .win_port_rom(win_port_rom),
         .win_port_use(l2_win_port_use),
         .win_port_wdata(win_port_wdata),
-        .win_port_we(win_port_we)
+        .win_port_we(win_port_we),
+        .av_hs(l2_av_hs), .av_vs(l2_av_vs), .av_cfg60(l2_av_cfg60)   // layer2_extra (mono/core.toml)
     );
 
 endmodule

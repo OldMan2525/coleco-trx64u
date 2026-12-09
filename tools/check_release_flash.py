@@ -8,6 +8,7 @@ firmware. Release t164-c83a83c2 shipped a .cfw/.ue2 whose bitstream was c64_basi
 instead of null_full.bit: the host menu had no picture on every tester's board while the .txu was fine. So:
 
   * the installer's bitstream blob is byte-equal to the .txu's host part, and its app blob to the .txu's app part;
+  * --recovery: the bundle's hostrecovery.bin (T265 S10) is byte-equal to the .txu's app part;
   * the installer's bitstream is none of the --reject files (c64_basic.bit of the package);
   * probe, every run: the same comparison is made to fail on purpose - once with a --reject file (or one flipped byte when
     none is given) in place of the installer's bitstream, once with one byte of the app flipped. A comparison that does not
@@ -38,6 +39,18 @@ def installer_blobs(path):
     bit = img[m_off + v["bit_off"]:m_off + v["bit_off"] + v["bit_len"]]
     app = img[m_off + v["app_off"]:m_off + v["app_off"] + v["app_len"]]
     return bit, app
+
+
+def installer_recovery(path):
+    """The recovery slot image blob of a .cfw/.ue2 (T265 D14), b"" when the installer carries none."""
+    d = open(path, "rb").read()
+    off = 36 if d[:4] == P.PRE_FINGERPRINT else 0
+    _load, length, _start = struct.unpack_from("<III", d, off)
+    img = d[off + 12:off + 12 + length]
+    m_off, v, why = find_manifest(img)
+    if v is None:
+        raise ValueError("manifest: %s" % why)
+    return img[m_off + v["rec_off"]:m_off + v["rec_off"] + v["rec_len"]] if v["rec_len"] else b""
 
 
 def txu_parts(path):
@@ -71,6 +84,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--txu", required=True)
     ap.add_argument("--reject", action="append", default=[], help="a bitstream the installer must never carry")
+    ap.add_argument("--recovery", default="", help="T265 S10: the bundle's hostrecovery.bin, which has to be the .txu's app part byte for byte")
     ap.add_argument("files", nargs="+")
     a = ap.parse_args()
     want_bit, want_app = txu_parts(a.txu)
@@ -82,6 +96,13 @@ def main():
             return 1
         rejects.append((os.path.basename(r), d))
     bad = 0
+    if a.recovery:
+        rec = open(a.recovery, "rb").read()
+        ok = rec == want_app
+        print("%s: %s" % (a.recovery, "PASS (byte-equal to the .txu app part)" if ok else "FAIL (%d bytes, the .txu app part is %d bytes and differs)" % (len(rec), len(want_app))))
+        if ok and rec != flip(rec):
+            print("  ctl| probe hostrecovery.bin with one byte flipped: fails as it must")
+        bad += not ok
     for f in a.files:
         bit, app = installer_blobs(f)
         why = compare(bit, app, want_bit, want_app, rejects)
@@ -89,6 +110,21 @@ def main():
         for w in why:
             print("  FAIL %s" % w)
         bad += bool(why)
+        if a.recovery:
+            # T265 D14: the installer writes the recovery program and the guard's record; the program is the one the host application (= hostrecovery.bin) carries
+            rec = installer_recovery(f)
+            hostapp = open(a.recovery, "rb").read()
+            if not rec:
+                print("  FAIL the installer carries no recovery program: it writes no guard record (issue #196)")
+                bad += 1
+            elif rec not in hostapp:
+                print("  FAIL the installer's recovery program is not the one the host application carries")
+                bad += 1
+            elif flip(rec) in hostapp:
+                print("  FAIL probe recovery with one byte flipped: the comparison passed it")
+                bad += 1
+            else:
+                print("  ctl| recovery program (%d bytes) is the one inside the host app; one byte flipped it is not: fails as it must" % len(rec))
         # probe: the comparison must fail on a wrong bitstream and on a wrong app
         wrong_bit = rejects[0][1] if rejects else flip(bit)
         for what, pb, pa in (("wrong bitstream (%s)" % (rejects[0][0] if rejects else "one byte flipped"), wrong_bit, app),

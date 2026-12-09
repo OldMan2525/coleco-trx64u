@@ -18,23 +18,19 @@
 #include "ops_glue.h"
 #include "engines.h"
 #include "mediamounts.h"
-#include "amiga_regs.h"
-#include "trx64u_menu.h"
+#include "record_menu.h"
 
-const CoreDesc *const core_table[] = { &atari800_desc, &nes_desc, &c64_desc, &apple2_desc, &zx_desc, &cpc_desc, &zxnext_desc, &snes_desc, &neogeo_desc, &vc20_desc, &c264_desc, &coleco_desc, &pet_desc, &c128_desc, &c64scpu_desc, &amiga_desc, &amiga1200_desc, &ddt_mandel_desc, &ddt_novic_desc, &portdiag_desc, &testcore::desc, 0 };
+const CoreDesc *const core_table[] = { &testcore::desc, 0 };    // the shared unit: the made-up core alone (T239.3 D61: no real core is left in the shared app)
 
 static std::string slurp(const std::string &p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); }
 
-// The C64's menu is its record (T104.2 D10): its descriptor is the merged one, its tree is built with the merge.
-static const CoreDesc *menu_desc(const CoreDesc *d) { return d == &c64_desc ? trx64u::desc() : d; }
-static const MenuMerge *menu_merge(const CoreDesc *d) { return d == &c64_desc ? trx64u::merge() : 0; }
 
 static void golden(const CoreDesc *d0, const char *name)
 {
-    const CoreDesc *d = menu_desc(d0);
+    const CoreDesc *d = d0;
     MenuTree t;
-    menu_build(d, &t, true, false, menu_merge(d0));
-    static char buf[262144];                             // the TRX64U's tree is a few hundred entries (368 since T228 R21; 32 KiB no longer held it)
+    menu_build(d, &t, true, false, 0);
+    static char buf[262144];                             // a tree is a few hundred entries (the largest held 368; 32 KiB no longer held it)
     int n = menu_dump(d, &t, buf, sizeof(buf));
     CHECK(n > 0);
     std::string path = std::string(GOLDEN_DIR) + "/menu_" + name + ".txt";
@@ -88,18 +84,16 @@ static const Task *find_task(const CoreDesc *d, const char *label)
 
 static void every_item_once(const CoreDesc *d0)
 {
-    const CoreDesc *d = menu_desc(d0);
+    const CoreDesc *d = d0;
     MenuTree t;
-    menu_build(d, &t, true, false, menu_merge(d0));
+    menu_build(d, &t, true, false, 0);
     int seen_task = 0, seen_media = 0, seen_set = 0, seen_info = 0, seen_browser = 0, seen_fixed = 0, seen_mset = 0;
     int in_tabs = 0;
     for (int a = 0; a < t.nareas; a++) {
         for (int b = 0; b < t.a[a].ntabs; b++) {
             const MenuTab &tb = t.a[a].tabs[b];
             CHECK(tb.count > 0 || tb.drive_page);      // an empty tab is never published (the drive list is filled when a drive row opens it)
-            if (d0 != &c64_desc) {
-                CHECK(tb.page || tb.n == b + 1);                  // the printed number is the tab's place, and stable (a record names its published numbers: Drives is 3)
-            }
+            CHECK(tb.page || tb.n == b + 1);                      // the printed number is the tab's place, and stable
             in_tabs += tb.drive_page ? DRIVE_PAGE_ROWS : tb.count;      // T212 D5: the drive list's reserved rows
             for (int i = tb.first; i < tb.first + tb.count; i++) {
                 switch (t.e[i].kind) {
@@ -140,10 +134,10 @@ static int ms_mount(CoreCtx *, int, const char *, char *, int) { return 0; }
 static int ms_eject(CoreCtx *, int, char *, int) { return 0; }
 static const MountSlots ms_ok = { 2, ms_names, ms_spec, ms_mount, ms_eject };
 
-int main()
+int main(int, char **argv)
 {
     for (const CoreDesc *const *p = core_table; *p; p++) {
-        const char *why = desc_check(*p == &c64_desc ? trx64u::checked() : *p);            // for the C64 its record's names and bindings against the registry (the application's own items are not the core's to declare)
+        const char *why = desc_check(*p);
         if (why) printf("%s: %s\n", (*p)->cor_name, why);
         CHECK(!why);
         CHECK(!desc_check(*p));
@@ -154,13 +148,9 @@ int main()
     // T212 D13: the machine line of Home names settings the core has; the cores that have a model/version or a memory setting get one, the others none
     {
         struct Mi { const char *cor; const char *info; };
-        static const Mi want[] = {
-            { "Commodore PET", "Model,RAM" }, { "VIC-20", "Memory Expansion" }, { "Commodore 264 (C16, Plus/4)", "Model,RAM" },
-            { "Commodore 128", "40/80 DISPLAY" }, { "C64 with SuperCPU", "SuperCPU speed" }, { "Amiga 1200 (AGA, 68020)", "Chipset,Chip RAM,Slow RAM,Fast RAM" },
-            { "Atari 800 XL", "RAM size,Video standard" }, { "Amstrad CPC 464 / 664 / 6128", "Model" }, { "ZX Spectrum 48K / 128K", "Model" },
-            { "Nintendo Entertainment System", "Console type" }, { "SNK Neo Geo", "System type,BIOS" },
-        };
-        static const char *const none[] = { "Apple IIe", "ZX Spectrum Next", "Super Nintendo" };
+        static const Mi want[1] = { { "", "" } };                          // the shared table (the made-up core) has no machine line: nothing to find (the count below is skipped)
+        static const char *const none[1] = { 0 };
+        const int n_none = 0;
         int found = 0, nones = 0;
         for (const CoreDesc *const *p = core_table; *p; p++) {
             const CoreDesc *d = *p;
@@ -181,24 +171,10 @@ int main()
                     q = e + 1;
                 }
             }
-            for (const char *nn : none) if (!strcmp(d->cor_name, nn)) { nones++; CHECK(!d->machine_info); }
+            for (int k = 0; k < n_none; k++) if (!strcmp(d->cor_name, none[k])) { nones++; CHECK(!d->machine_info); }
         }
-        CHECK_EQ(found, (int)(sizeof(want) / sizeof(want[0])));
-        CHECK_EQ(nones, 3);
-        // the C64's record (not the raw c64_desc): its machine_info names settings the record has, one each (T228)
-        const CoreDesc *td = trx64u::desc();
-        CHECK(td->machine_info && !strcmp(td->machine_info, "System Mode,REU Size"));
-        for (const char *q = td->machine_info; td->machine_info && *q;) {
-            const char *e = strchr(q, ',');
-            int l = e ? (int)(e - q) : (int)strlen(q), hit = 0;
-            for (int i = 0; i < td->nsettings; i++) {
-                const char *nm = td->settings[i].label ? td->settings[i].label : td->settings[i].key;
-                hit += !td->settings[i].kind && (int)strlen(nm) == l && !strncasecmp(nm, q, l);
-            }
-            CHECK_EQ(hit, 1);
-            if (!e) break;
-            q = e + 1;
-        }
+        if (want[0].cor[0]) CHECK_EQ(found, (int)(sizeof(want) / sizeof(want[0])));   // the placeholder row ("") has nothing to find: the shared table's cores and the apps without a machine line
+        CHECK_EQ(nones, n_none);
     }
 
     // T206 S1, S2: wherever a disk image is mounted the same "Run Disk" is offered beside "Mount Disk", with the same names in the same order in every core.
@@ -213,26 +189,25 @@ int main()
         static const Ref refs[] = { { ".d64", ref_d64, 5 }, { ".g64", ref_g64, 4 }, { ".d81", ref_d81, 4 } };
         int seen_cbm = 0, seen_other = 0;
         for (const CoreDesc *const *p = core_table; *p; p++) {
-            const CoreDesc *d = menu_desc(*p);
+            const CoreDesc *d = *p;
             for (int i = 0; i < d->nfiletypes; i++) {
                 const FileType &ft = d->filetypes[i];
                 bool mounts = false, runs = false, starts = false;
                 for (int k = 0; k < ft.nactions; k++) {
                     const FileAction &a = ft.actions[k];
                     mounts = mounts || !strncmp(a.label, "Mount", 5);
-                    runs = runs || (a.op && (!strcmp(a.op, "drive.mount_run") ||
-                                             (!strcasecmp(a.label, "Run Disk") && (!strcmp(a.op, "pet.mount_run") || !strcmp(a.op, "drive.run_disk")))));   // TRX64U: drive.run_disk (T228 R21 #15, a .cfg beside the disk first)
+                    runs = runs || (a.op && !strcmp(a.op, "drive.mount_run"));
                     starts = starts || strstr(a.label, "and cold start") || strstr(a.label, "and reset");
                 }
                 if (!mounts || !strcmp(ft.ext, ".hdf") || *p == &testcore::desc) continue;     // a hard disk image has nothing to run; the made-up core is no machine
                 const Ref *ref = 0;
-                bool pet = !strcmp(d->cor_name, "Commodore PET");           // T206: two drives of one unit (Mount in Drive 8 / 8.1, Run Disk = pet.mount_run), no reference table
-                for (const Ref &r : refs) if (!pet && !strcmp(ft.ext, r.ext)) ref = &r;
+                bool cbm_ref = true;                                    // the CBM drive images have a reference table
+                for (const Ref &r : refs) if (cbm_ref && !strcmp(ft.ext, r.ext)) ref = &r;
                 if (ref) {                                          // a CBM drive image
                     seen_cbm++;
-                    // the reference names first, in this order; T228 R21: the TRX64U adds TRX64-Ultimate's own after them (Load into MP3 Drv A-D, its REU RAM drives)
+                    // the reference names first, in this order; a core may add its own after them
                     bool same = ft.nactions >= ref->n;
-                    for (int k = 0; same && k < ref->n; k++) same = !strcasecmp(ft.actions[k].label, ref->names[k]);      // the TRX64U's are in sentence case (T228 R21 correction round), the others in Title Case
+                    for (int k = 0; same && k < ref->n; k++) same = !strcasecmp(ft.actions[k].label, ref->names[k]);
                     if (!same || !runs || !d->type_op) printf("T206: %s %s: names/order differ, or no Run Disk, or the core cannot type\n", d->cor_name, ft.ext);
                     CHECK(same);
                     CHECK(runs);
@@ -245,21 +220,21 @@ int main()
             }
         }
         printf("T206: walked %d CBM image types, %d others\n", seen_cbm, seen_other);
-        CHECK(seen_cbm >= 8 && seen_other >= 8);                    // the walk saw the cores (c64u record, vc20, c264, c64scpu, c128; atari, apple, cpc, zxnext ...)
+        CHECK(seen_cbm == 0 && seen_other == 0);                    // the walk saw the made-up core alone: no image type, measured 2026-11-27 (T239.5 D13, T239.3 D61: every real core's types are its app's)
     }
 
     // T184 D3: the WiFi is set in the host. A core keeps no WiFi key of its own (no "WiFi ...", no "Wi-Fi SSID" / "Wi-Fi Password": the host's settings are the store's)
-    // and shows exactly one row WiFi: the fixed row of the system tab (EK_WIFI) of a classic core, the node of the TRX64U's record; whatever else the record has of
+    // and shows exactly one row WiFi: the fixed row of the system tab (EK_WIFI) of a classic core, the node of a record's menu; whatever else the record has of
     // the WiFi is a state line (no button, no operation but the switch).
     for (const CoreDesc *const *p = core_table; *p; p++) {
-        const CoreDesc *d = menu_desc(*p);
+        const CoreDesc *d = *p;
         for (int i = 0; i < d->nsettings; i++) {
             const char *k = d->settings[i].key;
             if (!strncasecmp(k, "WiFi", 4) || !strncasecmp(k, "Wi-Fi", 5)) printf("%s: setting %s\n", (*p)->cor_name, k);
             CHECK(strncasecmp(k, "WiFi", 4) && strncasecmp(k, "Wi-Fi", 5));
         }
         MenuTree t;
-        menu_build(d, &t, true, false, menu_merge(*p));
+        menu_build(d, &t, true, false, 0);
         int rows = 0;
         for (int i = 0; i < t.n; i++) {
             const MenuEntry &e = t.e[i];
@@ -278,13 +253,12 @@ int main()
     // T205 D1 (S1, S2, S3): every core on the default route has ONE settings area. F5 is named after the core and its tabs are the core's own settings (named after the
     // core), Video, Audio, Input; there is no F6 (nor a key for it); "Menu opens at" sits in the core's tab; F8 holds only actions (Reload/Restart core, Return to host menu,
     // Bug report, WiFi, Reset to host defaults) and no setting; the Summary tab is gone, and the media slots and the configs it showed are on Home. A description with a route
-    // of its own (the TRX64U core's record) keeps its areas; it is not on the default route.
+    // of its own keeps its areas; it is not on the default route.
     {
         int n205 = 0;
         for (const CoreDesc *const *p = core_table; *p; p++) {
-            const MenuMerge *mm = menu_merge(*p);
-            if (mm && mm->skel) continue;
-            const CoreDesc *d = menu_desc(*p);
+            const MenuMerge *mm = 0;
+            const CoreDesc *d = *p;
             MenuTree t;
             menu_build(d, &t, true, false, mm);
             n205++;
@@ -353,14 +327,16 @@ int main()
             }
             CHECK(ninfo == 0 && info_first && nmedia == d->nmedia);
         }
-        CHECK(n205 >= 18);
+        CHECK(n205 == 1);                                          // T239.5 D13, D61: the shared table is the made-up core alone; each real core's row is its app's unit, measured 2026-11-27
+        printf("T205: %d cores walked\n", n205);
     }
 
     // T180 D4: a core that keeps media of its own (an engine the base does not know: the Apple's and the Atari's drives, the CPC's FDC, the drive library of the
     // Commodore cores, the SNES and Neo Geo saves) hands its write-back to the base, which calls it on every exit that lets a medium go (media_writeback)
     {
-        static const char *const own[] = { "APL2", "A8XL", "CPC_", "TRX2", "C128", "C264", "VC20", "SNES", "NEO_" };
+        static const char *const own[] = { 0 };                              // the shared table (the made-up core) has no flush of its own
         for (const char *id : own) {
+            if (!id) continue;
             const CoreDesc *d = 0;
             for (const CoreDesc *const *p = core_table; *p; p++) {
                 if (!memcmp((*p)->id, id, 4)) d = *p;
@@ -390,8 +366,6 @@ int main()
     d = testcore::desc; d.video.scale = 4; CHECK(desc_check(&d) && strstr(desc_check(&d), "scale"));
     d = testcore::desc; d.video.x0 = 1500; CHECK(desc_check(&d) && strstr(desc_check(&d), "fit"));
     d = testcore::desc; d.freeze.mask = 0; CHECK(desc_check(&d) && strstr(desc_check(&d), "freeze"));
-    { CoreDesc d = portdiag_desc; d.menu_first = false; CHECK(desc_check(&d) && strstr(desc_check(&d), "freeze")); }      // T175: only a core with no machine may have no PAUSED bit
-    { CoreDesc d = portdiag_desc; CHECK(!desc_check(&d)); d.freeze.timeout_ms = 0; CHECK(desc_check(&d) && strstr(desc_check(&d), "freeze")); }
     static const Setting bad_def[1] = { { "X", testcore::av, 2, 5, WHEN_LIVE, "test.set_a" } };
     d = testcore::desc; d.settings = bad_def; d.nsettings = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "default"));
     static const RomSpec bad_rom[1] = { { "R", { "R.ROM", 0 }, { 0 }, true, 0, "test.put" } };
@@ -416,11 +390,6 @@ int main()
         t = ms_ok; t.names = eq; m.mount_slots = &t; CHECK(desc_check(&m) && strstr(desc_check(&m), "key cannot hold"));
         static const char *const lng[2] = { "TwelveChars!", "C" };
         t = ms_ok; t.names = lng; m.mount_slots = &t; CHECK(desc_check(&m) && strstr(desc_check(&m), "1..9"));
-        CoreDesc a = amiga1200_desc;                           // the Amiga's own slots are DF0.. and HD0..: an engine's name may not look like one
-        static const char *const df[1] = { "DF9" };
-        t = ms_ok; t.n = 1; t.names = df; a.mount_slots = &t; CHECK(desc_check(&a) && strstr(desc_check(&a), "like a slot of the base"));
-        static const char *const many[7] = { "A", "B", "C", "D", "E", "F", "G" };
-        t = ms_ok; t.n = 7; t.names = many; a.mount_slots = &t; CHECK(desc_check(&a) && strstr(desc_check(&a), "more media than the .cfg"));
     }
     // T104.1 D14: every name the descriptor holds has to be registered, and what it binds has to fit; each refusal names the entry and
     // the operation. A setting still needs two values.
@@ -430,6 +399,28 @@ int main()
     d = testcore::desc; d.settings = ghost_set; d.nsettings = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "test.nothing"));
     static const RomSpec ghost_rom[1] = { { "R", { "R.ROM", 0 }, { 4096, 0 }, true, 0, "test.noput" } };
     d = testcore::desc; d.roms = ghost_rom; CHECK(desc_check(&d) && strstr(desc_check(&d), "test.noput"));
+    // T258: the parts of an image: they fit in it, do not overlap, and are put with it (no put operation of their own)
+    {
+        struct Fn { static bool ok(const uint8_t *, uint32_t) { return true; } };
+        static const RomSpec ok_parts[3] = { { "I", { "I.ROM", 0 }, { 16, 0 }, true, 0, "test.put" },
+                                             { "P1", { "P1.BIN", 0 }, { 8, 0 }, false, 0, 0, 0, false, 1, 0 },
+                                             { "P2", { "P2.BIN", 0 }, { 8, 0 }, false, 0, 0, 0, false, 1, 8 } };
+        d = testcore::desc; d.roms = ok_parts; d.nroms = 3; CHECK(!desc_check(&d));
+        static const RomSpec past_end[2] = { ok_parts[0], { "P1", { "P1.BIN", 0 }, { 8, 0 }, false, 0, 0, 0, false, 1, 12 } };
+        d = testcore::desc; d.roms = past_end; d.nroms = 2; CHECK(desc_check(&d) && strstr(desc_check(&d), "beyond"));
+        static const RomSpec overlap[3] = { ok_parts[0], ok_parts[1], { "P2", { "P2.BIN", 0 }, { 8, 0 }, false, 0, 0, 0, false, 1, 4 } };
+        d = testcore::desc; d.roms = overlap; d.nroms = 3; CHECK(desc_check(&d) && strstr(desc_check(&d), "overlap"));
+        static const RomSpec own_put[2] = { ok_parts[0], { "P1", { "P1.BIN", 0 }, { 8, 0 }, false, 0, "test.put", 0, false, 1, 0 } };
+        d = testcore::desc; d.roms = own_put; d.nroms = 2; CHECK(desc_check(&d) && strstr(desc_check(&d), "part"));
+        static const RomSpec part_of_part[3] = { ok_parts[0], ok_parts[1], { "P2", { "P2.BIN", 0 }, { 8, 0 }, false, 0, 0, 0, false, 2, 0 } };
+        d = testcore::desc; d.roms = part_of_part; d.nroms = 3; CHECK(desc_check(&d) && strstr(desc_check(&d), "goes into"));
+        static const RomSpec part_first[2] = { ok_parts[1], ok_parts[0] };   // the image's spec after its part
+        d = testcore::desc; d.roms = part_first; d.nroms = 2; CHECK(desc_check(&d) && strstr(desc_check(&d), "goes into") && strstr(desc_check(&d), "before"));
+        static const RomSpec with_check[2] = { ok_parts[0], { "P1", { "P1.BIN", 0 }, { 8, 0 }, false, Fn::ok, 0, 0, false, 1, 0 } };
+        d = testcore::desc; d.roms = with_check; d.nroms = 2; CHECK(desc_check(&d) && strstr(desc_check(&d), "check function"));
+        static const RomSpec no_image[1] = { { "P1", { "P1.BIN", 0 }, { 8, 0 }, false, 0, 0, 0, false, 5, 0 } };
+        d = testcore::desc; d.roms = no_image; d.nroms = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "goes into"));
+    }
     static const FileAction ghost_act[1] = { { "G", "test.nomount", testcore::mount_bind, 1, false } };
     static const FileType ghost_ft[1] = { { ".tst", ghost_act, 1 } };
     d = testcore::desc; d.filetypes = ghost_ft; CHECK(desc_check(&d) && strstr(desc_check(&d), "test.nomount"));
@@ -461,17 +452,7 @@ int main()
     d = testcore::desc; d.filetypes = f3; CHECK(desc_check(&d) && strstr(desc_check(&d), "unbound"));
     static const Task file_in_task[1] = { { "T", "test.mount", testcore::mount_bind, 1, false } };
     d = testcore::desc; d.tasks = file_in_task; CHECK(desc_check(&d) && strstr(desc_check(&d), "no file"));
-    static const OpBind atari_bad_drive[2] = { B_FILE("path"), B_INT("drive", 4) };
-    static const FileAction a4[1] = { { "A", "atari800.mount", atari_bad_drive, 2, false } };
-    static const FileType f4[1] = { { ".atr", a4, 1 } };
-    d = atari800_desc; d.filetypes = f4; d.nfiletypes = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "binds 4") && strstr(desc_check(&d), "0 .. 3"));
-    static const OpBind atari_twice[3] = { B_FILE("path"), B_INT("drive", 1), B_INT("drive", 2) };
-    static const FileAction a5[1] = { { "A", "atari800.mount", atari_twice, 3, false } };
-    static const FileType f5[1] = { { ".atr", a5, 1 } };
-    d = atari800_desc; d.filetypes = f5; d.nfiletypes = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "twice"));
-    // a setting whose operation takes fewer values than the item has; one value is no setting
-    static const Setting too_few[1] = { { "RAM", atari800_desc.settings[0].values, 7, 0, WHEN_RESET, "atari800.set_speed" } };
-    d = atari800_desc; d.settings = too_few; d.nsettings = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "takes 0 .. 3"));
+    // one value is no setting
     static const Setting one_value[1] = { { "One", testcore::av, 1, 0, WHEN_LIVE, "test.set_a" } };
     d = testcore::desc; d.settings = one_value; d.nsettings = 1; CHECK(desc_check(&d) && strstr(desc_check(&d), "two values"));
     // a ROM put that does not take the bytes
@@ -482,11 +463,7 @@ int main()
     d = testcore::desc; d.register_ops = Thief::reg; CHECK(desc_check(&d) && strstr(desc_check(&d), "base") && strstr(desc_check(&d), "thief"));
 
     // T104.1 Q10: the capability list. The real descriptors name theirs; a library asks for one by name.
-    CHECK(desc_has_capability(&atari800_desc, "sio") && desc_has_capability(&atari800_desc, "cartridge"));
-    CHECK(!desc_has_capability(&atari800_desc, "drive_a") && !desc_has_capability(&atari800_desc, "iec"));    // no Commodore drive on an Atari
-    CHECK(desc_has_capability(&nes_desc, "cartridge") && !desc_has_capability(&nes_desc, "sio"));
     CHECK(!desc_has_capability(&testcore::desc, "sio") && !desc_has_capability(&testcore::desc, ""));         // a core that claims none has none
-    CHECK(!desc_has_capability(&atari800_desc, "si") && !desc_has_capability(&atari800_desc, "sio2"));         // whole names, not prefixes
     static const char *const good_caps[] = { "drive_a", "iec", "sio2", "a23456789012345" };
     d = testcore::desc; d.caps = good_caps; d.ncaps = 4; CHECK(!desc_check(&d));
     static const char *const up_caps[] = { "Drive_A" };
@@ -515,11 +492,6 @@ int main()
     CHECK(desc_check_table(dup2) != 0);             // the same manifest name
 
     // T104.2 D5: a descriptor with w == 0 draws its own picture; the rest of the video block then has to be empty, not half filled
-    d = testcore::desc; d.video = c64_desc.video; CHECK(!desc_check(&d));
-    d = testcore::desc; d.video = c64_desc.video; d.video.fb_base = 0x01000000u; CHECK(desc_check(&d) && strstr(desc_check(&d), "own picture"));
-    d = testcore::desc; d.video = c64_desc.video; d.video.fb_stride = 100; CHECK(desc_check(&d) && strstr(desc_check(&d), "own picture"));
-    d = testcore::desc; d.video = c64_desc.video; d.video.nbuf = 4; CHECK(desc_check(&d) && strstr(desc_check(&d), "own picture"));
-    d = testcore::desc; d.video = c64_desc.video; d.video.h = 200; CHECK(desc_check(&d) && strstr(desc_check(&d), "own picture"));
     d = testcore::desc; d.video.w = 0; CHECK(desc_check(&d) && strstr(desc_check(&d), "own picture"));      // the made-up core's buffers are still there
     d = testcore::desc; d.video.h = 0; CHECK(desc_check(&d) && strstr(desc_check(&d), "size"));              // a picture needs both sides
     // T104.2 D6: an action that asks for an address binds it once, to a number that takes 0 .. 65535; one that asks nothing binds no address
@@ -597,159 +569,7 @@ int main()
     static const ArgSpec path_only[] = { ARG_PATH("path") };
     struct RunOp { static void reg(OpRegistry &r) { Ask::reg(r); r.add_op("test.run", path_only, 1, Ask::op); } };
     d = testcore::desc; d.filetypes = ft_ok; d.register_ops = RunOp::reg; d.run_op = "test.run"; CHECK(!desc_check(&d));
-    // the real cores: the disk's actions and its prompts
-    {
-        const FileType *d64 = 0;
-        for (int i = 0; i < vc20_desc.nfiletypes; i++) if (!strcmp(vc20_desc.filetypes[i].ext, ".d64")) d64 = &vc20_desc.filetypes[i];
-        CHECK(d64 && d64->ninner == 2 && !strcmp(d64->inner_ext, ".prg"));
-        CHECK(d64 && !strcmp(d64->inner[0].label, "Mount & Run") && !strcmp(d64->inner[1].label, "Real Run"));
-        CHECK(d64 && !strcmp(d64->actions[d64->nactions - 1].label, "Browse Disk") && !strcmp(d64->actions[d64->nactions - 1].op, "menu.browse"));
-        int asked = 0;
-        for (int i = 0; i < vc20_desc.ntasks; i++) asked += vc20_desc.tasks[i].ask != 0;
-        CHECK_EQ(asked, 4);                                                // Create D64 / G64, Save as D64 / G64
-        CHECK_STR(vc20_desc.run_op, "vc20.run_prg");
-    }
 
-    // the C64: its own capability list, the board strikes from it
-    CHECK(c64_desc.board_caps && desc_has_capability(&c64_desc, "sid_sockets") && desc_has_capability(&c64_desc, "drive_a"));
-    CHECK(!desc_has_capability(&c64_desc, "drive_b") && !desc_has_capability(&c64_desc, "sio"));
-    // ... and its browser offers the two PRG actions, the second of them with the prompt
-    {
-        const FileType *prg = 0;
-        const CoreDesc *cd = trx64u::desc();
-        for (int i = 0; i < cd->nfiletypes; i++) if (!strcmp(cd->filetypes[i].ext, ".prg")) prg = &cd->filetypes[i];
-        CHECK(prg && prg->nactions == 3);
-        CHECK(prg && !strcmp(prg->actions[0].label, "Run PRG") && !prg->actions[0].ask);
-        CHECK(prg && !strcmp(prg->actions[1].label, "Load PRG and start from") && prg->actions[1].ask);
-        CHECK(prg && !strcmp(prg->actions[2].label, "DMA (load, do not run)") && !prg->actions[2].ask);
-    }
-
-    // T228 §5 (picture fix): the application's Picture row is the one the picture code finds; desc_check refuses a record setting that uses the key or the op of Picture, Scale or Smoothing, so the application's row is the only match
-    {
-        const CoreDesc *td = trx64u::desc();
-        int pi = picture_index(td);
-        CHECK(pi >= 0 && !strcasecmp(td->settings[pi].key, PICTURE_KEY));
-        int si = scale_index(td), mi = smooth_index(td);
-        CHECK(si < 0 || !strcasecmp(td->settings[si].key, SCALE_KEY));
-        CHECK(mi < 0 || !strcasecmp(td->settings[mi].key, SMOOTH_KEY));
-        int dup = 0;
-        for (int i = 0; i < td->nsettings; i++)
-            for (int j = i + 1; j < td->nsettings; j++)
-                if (!strcasecmp(td->settings[i].key, td->settings[j].key)) { dup++; printf("duplicate setting key %s\n", td->settings[i].key); }
-        CHECK_EQ(dup, 0);
-    }
-
-    // T104 5.2: the records the Amiga needed are checked like every other part of the descriptor, and a refusal names the field
-    {
-        CHECK(!desc_check(&amiga_desc) && !desc_check(&amiga1200_desc));
-        // a setting is exactly one of: an operation, register bits, the rom_set's choice
-        static Setting both[1];
-        both[0] = amiga_desc.settings[1];
-        both[0].apply = "atari800.set_ram";
-        d = amiga_desc; d.settings = both; d.nsettings = 1; d.romset = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "exactly one of"));
-        static Setting neither[1];
-        neither[0] = amiga_desc.settings[1];
-        neither[0].bind = 0;
-        d = amiga_desc; d.settings = neither; d.nsettings = 1; d.romset = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "exactly one of"));
-        // register bits: a register outside the block, bits that leave the byte, a value that does not fit, two settings on the same bits
-        static RegBind far_reg = { 0x1234, 0, 3, 0 }, wide = { AM_MEM_CFG, 7, 3, 0 }, tight = { AM_MEM_CFG, 0, 1, 0 };
-        static Setting bad_bind[1];
-        bad_bind[0] = amiga_desc.settings[1];
-        bad_bind[0].bind = &far_reg;
-        d = amiga_desc; d.settings = bad_bind; d.nsettings = 1; d.romset = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "outside the register block"));
-        bad_bind[0].bind = &wide;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "not in one byte"));
-        bad_bind[0].bind = &tight;                                                  // four values in a one bit mask
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "does not fit its bits"));
-        static RegBind same = { AM_MEM_CFG, 1, 3, 0 };                              // bits 2:1 against chip's 1:0
-        static Setting clash[2];
-        clash[0] = amiga_desc.settings[1];
-        clash[1] = amiga_desc.settings[2];
-        clash[1].bind = &same;
-        d = amiga_desc; d.settings = clash; d.nsettings = 2; d.romset = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "own the same bits"));
-        // the rom_set: its choice is one setting with max + 1 values, and the record is complete
-        RomSetSpec rs = *amiga_desc.romset;
-        d = amiga_desc; d.romset = &rs;
-        rs.choice_key = "Nothing";
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "not one setting"));
-        rs = *amiga_desc.romset;
-        rs.max = 4;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "max + 1"));
-        rs = *amiga_desc.romset;
-        rs.sizes[0] = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "romset"));
-        rs = *amiga_desc.romset;
-        rs.mirror_stride = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "mirror"));
-        // the media records
-        WindowMediaSpec w = *amiga_desc.window_media;
-        d = amiga_desc; d.window_media = &w;
-        w.nslots = 5;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "window_media"));
-        w = *amiga_desc.window_media;
-        w.stride = 1000;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "stride"));
-        w = *amiga_desc.window_media;
-        w.dlog_pop = 0x2000;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "register block"));
-        w = *amiga_desc.window_media;
-        w.base = 0x7F0000;                                                          // into the Kickstart
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "overlaps"));
-        SectorMediaSpec sm = *amiga_desc.sector_media;
-        d = amiga_desc; d.sector_media = &sm;
-        sm.stage_off = AM_W_ADF + 0x100;                                            // into a floppy slot
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "overlaps") && strstr(desc_check(&d), "the sector staging"));
-        sm = *amiga_desc.sector_media;
-        sm.nunits = 3;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "sector_media"));
-        sm = *amiga_desc.sector_media;
-        sm.stage_off = 0x01000000u;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "outside the DDR2 window"));
-        MouseSinkSpec ms = *amiga_desc.mouse;
-        d = amiga_desc; d.mouse = &ms;
-        ms.step = 200;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "mouse"));
-        ms = *amiga_desc.mouse;
-        ms.reg_btn = 0x1000;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "register block"));
-        // T104.1 5.6: the C64's record names the 1351 and uses no register; a backend nobody knows is refused
-        CHECK(c64_desc.mouse && c64_desc.mouse->kind == MOUSE_POT1351 && !desc_check(&c64_desc));
-        ms = *amiga_desc.mouse;
-        ms.kind = (MouseKind)7;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "backend"));
-        static const RegWrite far_write[1] = { { 0x2000, 1 } };
-        d = amiga_desc; d.reset_writes = far_write; d.nreset_writes = 1;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "reset_writes"));
-        // the video: both frame buffer registers or neither (a lone one would write the ID bytes)
-        d = amiga_desc; d.video.reg_fb_base = 0xC4;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "both given or both 0"));
-        d = amiga_desc; d.video.nbuf = 5;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "four buffers"));
-        d = amiga_desc; d.video.reg_latest = 0;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "FB_LATEST"));
-        // the shared ID word: only the two that say so may share it
-        CoreDesc twin = amiga1200_desc;
-        twin.id_shared = false;
-        const CoreDesc *const unflagged[] = { &amiga_desc, &twin, 0 };
-        CHECK(desc_check_table(unflagged) && strstr(desc_check_table(unflagged), "share an ID"));
-        const CoreDesc *const flagged[] = { &amiga_desc, &amiga1200_desc, 0 };
-        CHECK(!desc_check_table(flagged));
-        CoreDesc same_name = amiga1200_desc;
-        same_name.cor_name = amiga_desc.cor_name;
-        const CoreDesc *const dup[] = { &amiga_desc, &same_name, 0 };
-        CHECK(desc_check_table(dup) && strstr(desc_check_table(dup), "manifest name"));
-        // the two records are one source: they differ in the override list and in nothing else (both carry LED Load Indicator (T159 D-all, 1:1 with the A1200); Volume is the application's for both, T164 WP18)
-        CHECK(amiga_desc.nsettings == amiga1200_desc.nsettings && amiga_desc.ntasks == amiga1200_desc.ntasks &&
-              amiga_desc.nfiletypes == amiga1200_desc.nfiletypes && amiga_desc.nmedia == amiga1200_desc.nmedia);
-        CHECK(amiga_desc.window_media == amiga1200_desc.window_media && amiga_desc.sector_media == amiga1200_desc.sector_media &&
-              amiga_desc.mouse == amiga1200_desc.mouse && amiga_desc.reset_writes == amiga1200_desc.reset_writes);
-        CHECK(amiga_desc.romset != amiga1200_desc.romset && amiga_desc.romset->want != amiga1200_desc.romset->want);
-        CHECK(memcmp(amiga_desc.id, amiga1200_desc.id, 4) == 0 && strcmp(amiga_desc.store, amiga1200_desc.store) != 0);
-    }
 
 
     // T104.2 D10: tasks, media and settings name a group, a tab lists groups, an information tab names its lines - two tabs of one widget keep their entries apart
@@ -782,37 +602,16 @@ int main()
     }
 
     // golden menu lists
-    golden(&c64_desc, "c64");
-    golden(&atari800_desc, "atari800");
-    golden(&nes_desc, "nes");
-    golden(&apple2_desc, "apple2");
-    golden(&zx_desc, "zx");
-    golden(&cpc_desc, "cpc");
-    golden(&zxnext_desc, "zxnext");
-    golden(&snes_desc, "snes");
-    golden(&neogeo_desc, "neogeo");
-    golden(&vc20_desc, "vc20");
-    golden(&c264_desc, "c264");
-    golden(&coleco_desc, "coleco");
-    golden(&pet_desc, "pet");
-    golden(&c128_desc, "c128");
-    golden(&c64scpu_desc, "c64scpu");
-    golden(&amiga_desc, "amiga");
-    golden(&amiga1200_desc, "amiga1200");
-    golden(&ddt_mandel_desc, "ddt_mandel");
-    golden(&ddt_novic_desc, "ddt_novic");
-    golden(&portdiag_desc, "portdiag");
     golden(&testcore::desc, "test");
 
     // the whitelist as a property: every entry is one of the descriptor's own or a fixed one; nothing of the C64 machine anywhere
     static const char *const forbidden[] = { "Drive A", "SID", "REU", "Monitor", "Printer", "Modem", "LED", "Power", "Stream",
                                              "Assembly", ".u2a", "Flash Config", "Save to Flash", "Interface Type", "Tape", "Turbo", 0 };
     for (const CoreDesc *const *p0 = core_table; *p0; p0++) {
-        if (*p0 == &c64_desc) continue;       // the TRX64U is the C64 machine: SID, REU, Monitor, Power, LED, .u2a are what its record is for (golden menu_c64.txt)
-        const CoreDesc *d1 = menu_desc(*p0);
+        const CoreDesc *d1 = *p0;
         const CoreDesc *const *p = &d1;
         MenuTree t;
-        menu_build(*p, &t, true, false, menu_merge(*p0));
+        menu_build(*p, &t, true, false, 0);
         for (int i = 0; i < t.n; i++) {
             const MenuEntry &e = t.e[i];
             bool own = false;
@@ -859,9 +658,6 @@ int main()
             if (strstr(buf, forbidden[f])) { printf("forbidden word %s in the dump of %s\n", forbidden[f], (*p)->cor_name); CHECK(false); }
         }
     }
-    // the NES declares no drive and no ROM; the TEST core no cartridge
-    { MenuTree t; menu_build(&nes_desc, &t); char b[8192]; menu_dump(&nes_desc, &t, b, sizeof(b)); CHECK(!strstr(b, "D1:")); CHECK(!strstr(b, "Eject")); }
-
     // S11: the made-up core boots through the shared code, ROMs from a stick, settings and all
     FakeIo io; FakeFs fs; PxRec px;
     fs.put_size("/usb0/roms/test/T.BIN", 8192);
@@ -892,54 +688,6 @@ int main()
     CHECK_EQ(ops_run_bound(&mc, "test.nothing", 0, 0, 0, &res), OPE_NOT_FOUND);
     CHECK_EQ(testcore::g_mounted, 1);
     CHECK(ops_state(&mc, "test.slot") == 0);
-    // T212 D8: tasks that fit no drive. Pad maps stand in F5 Input, 50 / 60 Hz and CPU speed in F5's machine tab, Sound check and the NMI on top of Home with the resets
-    {
-        for (const CoreDesc *d : { &snes_desc, &nes_desc, &neogeo_desc }) {
-            CHECK(task_place(d, "Map buttons, pad 1").rfind("F5/input#", 0) == 0);
-            CHECK(task_place(d, "Map buttons, pad 2").rfind("F5/input#", 0) == 0);
-        }
-        CHECK(task_place(&zxnext_desc, "F3: 50 / 60 Hz").rfind("F5/settings#", 0) == 0);
-        CHECK(task_place(&zxnext_desc, "F8: CPU speed").rfind("F5/settings#", 0) == 0);
-        CHECK_STR(task_place(&snes_desc, "Reset").c_str(), "F1/home#0");
-        CHECK_STR(task_place(&snes_desc, "Sound check").c_str(), "F1/home#1");           // beside Reset, before the drive rows
-        CHECK_STR(task_place(&zxnext_desc, "Reset").c_str(), "F1/home#0");
-        CHECK_STR(task_place(&zxnext_desc, "NMI: Multiface (M1 button)").c_str(), "F1/home#1");
-        for (const char *tk : { "Map buttons, pad 1", "Sound check" }) CHECK(task_place(&snes_desc, tk).find("#") != std::string::npos);
-        CHECK_STR(task_place(&snes_desc, "Save the battery RAM now").c_str(), "");     // no task is under the drive rows any more: D9 puts it in the list
-    }
-    // T212 D9: the saves and the ROM set folder belong to the cartridge slot's list
-    {
-        CHECK(slot_lists(&snes_desc, "Cartridge", true, "Save the battery RAM now") && !slot_lists(&snes_desc, "Cartridge", false, "Save the battery RAM now"));
-        CHECK(slot_lists(&neogeo_desc, "Cartridge", true, "Save the memory card and backup RAM now"));
-        CHECK(slot_lists(&neogeo_desc, "Cartridge", false, "Load a ROM set from a folder") && slot_lists(&neogeo_desc, "Cartridge", true, "Load a ROM set from a folder"));
-        CHECK_STR(task_place(&neogeo_desc, "Load a ROM set from a folder").c_str(), "");
-        CHECK_STR(task_place(&neogeo_desc, "Save the memory card and backup RAM now").c_str(), "");
-    }
-    // T212 D10: the tape keys are in the mounted Tape list; Play closes the menu, the others do not
-    {
-        struct T { const CoreDesc *d; const char *keys[5]; };
-        const T tapes[] = { { &cpc_desc, { "Tape: Play", "Tape: Stop", "Tape: Rewind", "Tape: Previous block", "Tape: Next block" } },
-                            { &zx_desc, { "Tape: Play", "Tape: Stop", "Tape: Rewind", "Tape: Previous block", "Tape: Next block" } },
-                            { &pet_desc, { "Tape: Play", "Tape: Stop", "Tape: Rewind", 0, 0 } } };
-        for (const T &tp : tapes) {
-            for (const char *k : tp.keys) {
-                if (!k) continue;
-                CHECK(slot_lists(tp.d, "Tape", true, k) && !slot_lists(tp.d, "Tape", false, k));
-                CHECK_STR(task_place(tp.d, k).c_str(), "");
-                const Task *t = find_task(tp.d, k);
-                CHECK(t && t->closes_menu == !strcmp(k, "Tape: Play"));
-            }
-        }
-    }
-    // T212 D11: the Atari's cartridge removal is the slot's Eject (cold start, closes the menu), no task on top of Home
-    {
-        CHECK(find_task(&atari800_desc, "Remove cartridge, cold start") == 0);
-        const MediaSlot *cs = 0;
-        for (int i = 0; i < atari800_desc.nmedia; i++) if (!strcmp(atari800_desc.media[i].name, "Cartridge")) cs = &atari800_desc.media[i];
-        CHECK(cs && cs->eject_op && !strcmp(cs->eject_op, "atari800.remove_cart") && cs->eject_closes);
-        for (int i = 0; i < atari800_desc.nmedia; i++) if (&atari800_desc.media[i] != cs) CHECK(!atari800_desc.media[i].eject_closes);
-        CHECK_STR(task_place(&atari800_desc, "Reset").c_str(), "F1/home#0");
-        CHECK_STR(task_place(&atari800_desc, "Reload ROMs, cold start").c_str(), "F1/home#2");
-    }
+    // T212 D10: the tape keys of the Spectrum's, the CPC's and the PET's decks are the units zx_desc, cpc_desc and pet_desc
     DONE("test_desc");
 }

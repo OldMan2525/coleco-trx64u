@@ -1,6 +1,6 @@
 # T113 §5.3: the C128 as a monolithic full bitstream, measurement build. The host top (this core's copy mono/top.v of host/top.v, T140) and layer2_c128 (as the
 # module "layer2") in ONE design: no HD.RECONFIGURABLE, no pb_l1 / pb_l2 / pb_cpu pblocks, no out-of-context checkpoints, no host cache.
-# Pins and timing constraints are the host's own (read from mono/host/*.xdc) plus mono/avid_pins.xdc; the one timing exception host/build.tcl adds after synthesis
+# Pins and timing constraints are the host's own (read from mono/host/*.xdc) plus mono/avid_pins.xdc and mono/iec_srq_pins.xdc; the one timing exception host/build.tcl adds after synthesis
 # (the 8502's RDY, two clk2x periods) is repeated. Nothing under host/ is edited: Vivado's working directory is host/ and this
 # script is read from cores/c128/mono/.
 #
@@ -131,7 +131,7 @@ read_verilog -sv [list {*}[glob $hd/hdmi_enc/*.sv] $hd/hdmi_enc/hdmi.v $core/hdm
   $core/hdmi/source_product_description_info_frame.sv]
 set host_v [list $c128/mono/top.v $hd/vic_scaler.v $hd/pal_ram.v $hd/hdmi_out.v $hd/hdmi_timing.v $hd/mode_req.v $hd/cdce_mode.v $hd/tmds_rep.v $hd/mode_ctl.v $hd/c64u_keyboard.v $hd/bling_keyboard.v $hd/jtag_dbg.v $hd/ddr2_port.v $hd/ddr2_ctrl.v $hd/ddr2_lean.v $hd/cal_seq.v $hd/i2s_out.v $hd/trx_gain.v $hd/trx_tone.v $hd/portlock_clk.v $hd/esp_ctl.v $hd/ui_buttons.v \
   $hd/con_ring.v $hd/pktport_host.v $hd/app_i2c.v $hd/overlay.v $hd/usb_phy.v $common/iec_bus.v \
-  $hd/cart_fill.v $common/trx_io.v $common/trx_sys.v $common/dma_win.v $hd/pix_layer.v $hd/c64_text.v $common/trx_engine.v \
+  $hd/cart_fill.v $common/trx_io.v $common/trx_sys.v $common/dma_win.v $hd/pix_layer.v $hd/av_rgb.v $hd/c64_text.v $common/trx_engine.v \
   $common/drv_dbg.v $hd/app_input.v $hd/rv_dbg.v $hd/bling_io.v $hd/case_leds.v $hd/reu_ddr_map.v $hd/dfx_decouple.v]
 # a variant may leave a host block out: its file is replaced by a stub with the same ports (cores/c128/mono/stubs), host/ stays as it is
 if {[info exists ::env(TRX_STUB)]} {
@@ -143,8 +143,8 @@ if {[info exists ::env(TRX_STUB)]} {
   }
 }
 read_verilog $host_v
-# T140 D1: the analogue picture (S-Video, composite) on the A/V port: our wrapper and MiSTer's encoder (vendor/mister, GPL v2+)
-read_verilog -sv [list $c128/mono/c128_avout.v $c128/mono/c128_yc.v $c128/mono/c128_avpins.v]
+# T140 D1, T259 P5: the analogue picture (RGB, S-Video, composite) on the A/V port: our raster wrapper, the foundation block and the timing guard (cores/common)
+read_verilog -sv [list $c128/mono/c128_avout.v $common/av_port.v $common/av_guard.v]
 read_vhdl -library work $gvhdl
 
 # the C128 core (core_read of core_sources.tcl, without its out-of-context XDC)
@@ -191,6 +191,7 @@ read_xdc $hd/pins.xdc
 read_xdc $hd/gtp_pins.xdc
 read_xdc $hd/usb_pins.xdc
 read_xdc $c128/mono/avid_pins.xdc
+read_xdc $c128/mono/iec_srq_pins.xdc
 
 set incs [list $core $kawari $core/c64_redip_sid/reDIP-SID/gateware $c64u $c128 $hd]
 synth_design -top top -part $part -generic FPGA_TYPE=$fpga_type -include_dirs $incs {*}$synth_defs
@@ -202,6 +203,7 @@ if {$stop eq "synth"} { return }
 
 opt_design
 opt_design -control_set_merge
+trx_mtim_static   ;# T259 D31: tools/vivado_lib.tcl
 set rdy_nets [get_nets -quiet -hier -filter {NAME =~ l2/c64/c64/cpu_rdy}]
 if {[llength $rdy_nets] == 1} {
   set sid2x_c [get_clocks -of_objects [get_pins mmcm_sys/CLKOUT1]]

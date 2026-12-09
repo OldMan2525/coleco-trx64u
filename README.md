@@ -1,6 +1,6 @@
 # TRX64U MultiCore
 
-TRX64U MultiCore is a firmware for the Ultimate 64 Elite II and the C64 Ultimate. It runs different FPGA cores.
+TRX64U MultiCore is a firmware for the C64 Ultimate (C64U). It runs different FPGA cores.
 
 > **DISCLAIMER.** This is a hobby project. You install it at your own risk. We give no support. We accept no
 > liability for bricked boards or for any other damage.
@@ -14,7 +14,7 @@ The package contains the host firmware and a set of cores. The host starts and s
 A core is a complete machine in the FPGA. The host loads the core from a `.cor` file on a USB stick or an SD
 card.
 
-The release contains these cores: C64 (`trx64u`, `trx64g`), VIC-20, Commodore PET, Commodore 16/Plus/4,
+The release contains these cores: C64 (`trx64u`, `trx64uk` with the VIC-II Kawari), VIC-20, Commodore PET, Commodore 16/Plus/4,
 Commodore 128, Amiga 500, Amiga 1200, Atari 800 XL, NES, Super Nintendo, Neo Geo, Apple IIe, ZX Spectrum 48K/128K,
 ZX Spectrum Next, Amstrad CPC, two demo cores from DDT and a port diagnostics core.
 
@@ -29,18 +29,23 @@ The original firmware stays available. You start its `.cfw` file from the boot m
 ([manual chapter 13](docs/manual/13-full-firmwares-cfw.md)).
 
 The source code of the TRX64 bitstream is in the [TRX64 Ultimate project](https://github.com/Jondalar/TRX64-Ultimate).
-This repository packs the bitstream into `trx64u.cor` and `trx64g.cor`. It also builds the core menu of `trx64u`.
+This repository packs the bitstream into `trx64u.cor` and `trx64uk.cor`. It also builds the core menu of `trx64u`.
 
 > **NOTE.** The release contains no ROM, Kickstart or disk image. You must supply them
 > ([manual chapter 12](docs/manual/12-roms.md)).
 
 ## 2. Applicability
 
-The firmware is for the C64 Ultimate and the Ultimate 64 Elite II. The two boards have the same mainboard and the same
-FPGA. It is not known yet whether the C64C works.
+> **IMPORTANT.** This project tests the firmware **only on the C64 Ultimate (C64U)**. Other boards are not tested by this project.
 
-The C77 (Artix-7 100T) and the other Ultimate boards (Cyclone based) are not supported. The installer checks the FPGA
-and the flash chip. On a different board it refuses to install.
+- **C64 Ultimate (C64U):** tested. It has the XC7A50T FPGA.
+- **Ultimate 64 Elite II:** not tested by this project. The MERIDIAN project uses the host 0.2.1 and its own core on an Elite II
+  every day ([MERIDIAN_Elite2](https://github.com/Retro-Modern/MERIDIAN_Elite2)). The Elite II has the same mainboard and the same FPGA as the C64U.
+- **C64C Ultimate:** not tested. It can contain the newer XC7A100T FPGA. The firmware does not work with the XC7A100T.
+- **C77 (XC7A100T) and the other Ultimate boards (Cyclone based):** not supported.
+
+The installer shows the FPGA type in its header ("Detected FPGA Type"). It accepts only the XC7A50T FPGA and the
+W25Q128 flash chip. On any other FPGA or flash chip it stops before it writes anything.
 
 ## 3. Installation
 
@@ -81,7 +86,8 @@ Read the warnings in [manual chapter 1](docs/manual/01-safety-and-applicability.
 
 - [Manual](docs/manual/00-index.md)
 - [Bug report](docs/manual/10-bug-report.md)
-- For developers: [Writing a core application](docs/dev/core-app-guide.md),
+- For developers: [The TRX64 SDK, step by step](docs/dev/sdk-guide.md),
+  [Writing a core application](docs/dev/core-app-guide.md),
   [Building your own core](docs/dev/core-guide.md). The same pages are in the
   [project wiki](https://github.com/Jondalar/TRX64U-MultiCore/wiki).
 

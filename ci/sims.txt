@@ -38,11 +38,12 @@
 1|mig_arb|600|ci/sim_iv.sh tb_mig_arb.v host/ddr2_port.v host/sim/mig_ui_model.v
 1|drive_mem|600|sh host/sim/drive_mem/run.sh
 2|flash_gate|900|sh host/sim/flash_gate/run.sh
-2|flash_boot|900|sh host/sim/flash_boot/run.sh
+2|flash_boot|3600|sh host/sim/flash_boot/run.sh
 1|dma_bus|600|sh host/sim/dma_bus/run.sh
 1|vc20|900|sh cores/vc20/sim/run.sh
 1|vc20_pixw|1200|sh cores/vc20/sim/run_pixw.sh
 2|hdmigeom|1500|sh cores/vc20/sim/run_hdmigeom.sh
+1|ti99|300|sh cores/ti99/sim/run.sh
 1|c264_glue|600|sh cores/c264/sim/run_glue.sh
 1|c264_pixw|900|sh cores/c264/sim/run_pixw.sh
 1|c264_colors|300|sh cores/c264/sim/run_colors.sh
@@ -132,7 +133,10 @@
 2|nes|1800|sh cores/nes/sim/run.sh frame pal norender nonmi tone win cpu inv pause
 2|nes_maps|1800|sh cores/nes/sim/run.sh banks2 banks3 mmc1 mmc2 mmc3 mmc4 vrc24 mmc66 mmc34 mmc71 mmc79
 2|atari_machine|5400|sh cores/atari800/sim/machine/run.sh boot
-# T108 D1: the real XL OS boots a disk through the application's own SIO responder (coreapp/cores/atari_sio.cc compiled into the
+# T108 S3: the real XL OS at 64 KB, a cold start without (osbasic: RAMTOP $A0, display list $9C20) and with F5 held (osoption: RAMTOP $C0, $BC20)
+3|atari_osbasic|5400|sh cores/atari800/sim/machine/run.sh osbasic
+3|atari_osoption|5400|sh cores/atari800/sim/machine/run.sh osoption
+# T108 D1: the real XL OS boots a disk through the application's own SIO responder (cores/atari800/app/lib/atari_sio.cc compiled into the
 # simulator). Measured on the Mac in a container of 2 cores, two benches at a time: the boot 64 min (2.3 s of simulated time). The empty D1: that has to end at READY needs
 # 6.6 s of simulated time and is not here: it is the one mode run by hand (T108 5.3).
 # Tier 3 = never in the pipeline (Alex, 2026-10-17: "Raus ... Nur auf Knopfdruck"): four of these at 46-65 min
@@ -144,6 +148,22 @@
 3|atari_disk_slow|7200|sh cores/atari800/sim/disk/run.sh slow
 2|nes_l2|900|sh cores/nes/sim/run_l2.sh
 1|nes_padswap|300|sh cores/nes/sim/run_padswap.sh
+# T259 D30 S15 (iverilog, per core): the A/V scan-out of each large core's av_rgb copy with the core's frame buffer values, host/sim/avrgb/run_rq.sh CORE=<core>
+2|snes_avscan|1800|sh cores/snes/sim/run_avscan.sh
+2|nes_avscan|1800|sh cores/nes/sim/run_avscan.sh
+2|zx_avscan|1800|sh cores/zx/sim/run_avscan.sh
+2|zxnext_avscan|1800|sh cores/zxnext/sim/run_avscan.sh
+2|cpc_avscan|1800|sh cores/cpc/sim/run_avscan.sh
+2|c264_avscan|1800|sh cores/c264/sim/run_avscan.sh
+2|neogeo_avscan|1800|sh cores/neogeo/sim/run_avscan.sh
+2|pet_avscan|1800|sh cores/pet/sim/run_avscan.sh
+2|amiga_avscan|1800|sh cores/amiga/sim/run_avscan.sh
+2|amiga1200_avscan|1800|sh cores/amiga1200/sim/run_avscan.sh
+# T259 D30 S15 / discussion 172: amiga_fb weaves the two fields of an interlaced screen into one buffer (A500 and the A1200's own copy)
+1|amiga_fbweave|600|sh cores/amiga/sim/run_fbweave.sh
+1|amiga_fbsel|300|sh cores/amiga/sim/run_fbsel.sh
+1|amiga_fbstall|600|sh cores/amiga/sim/run_fbstall.sh
+1|amiga1200_fbweave|300|sh cores/amiga1200/sim/fbweave/run.sh
 # T123 S1 (iverilog, seconds): the null core answers what the host boot app reads
 1|null_regs|300|sh cores/null/sim/run.sh
 # T103 c64u (iverilog, seconds): the core's cw_* window (c64u_io + c64u_sys, the cartridge descriptor included); its mutation controls must end in FAIL.
@@ -153,6 +173,10 @@
 # T103/T37 c64u_sock (iverilog, about 2 min): the SID sockets on the port's bus (select window, routed read, SID_ADDR) and their
 # audio from the codec's ADC (host/i2s_out.v as the codec model); its six mutation controls must end in FAIL.
 1|c64u_sock|600|sh cores/c64u/sim/run_sock.sh
+# T281 (ColecoVision core, cores/coleco): the pad words and the keypad through coleco_regs and coleco_ctrl (iverilog), and the boot of the console (GHDL netlist of cv_console + iverilog) on a test BIOS written here: the aperture loads
+# BIOS and cartridge bank, two frames reach the DDR2 model with a correct picture, the SN76489 tone is there
+1|coleco_pad|300|sh cores/coleco/sim/run_pad.sh
+2|coleco_boot|2400|sh cores/coleco/sim/run_boot.sh 1
 # T89 (Apple //e core, NanoApple2 as changed, cores/apple2): GHDL benches on a synthetic system ROM (our own 6502 programs, cores/apple2/sim/asm)
 # and a synthetic character ROM - no Apple ROM, no Apple code. Minutes each on the Mac; the real-ROM boot bench (run_boot.sh) is local, see ci/sims_excluded.txt.
 2|apple2_clk|900|sh cores/apple2/sim/run_clk.sh
@@ -252,6 +276,8 @@
 1|c128_scan|120|sh cores/c128/sim/run_scan.sh
 1|c128_vdc|1800|sh cores/c128/sim/run_vdc.sh
 1|c128_pixw|1800|sh cores/c128/sim/run_pixw.sh
+1|c128_vdcil|1800|sh cores/c128/sim/run_vdcil.sh
+1|c128_vkpeek|1800|sh cores/c128/sim/run_vkpeek.sh
 1|c128_romc|300|sh cores/c128/sim/run_romc.sh
 1|c128_ramd|900|sh cores/c128/sim/run_ramd.sh
 1|c128_ramddr|3600|sh cores/c128/sim/run_ramddr.sh
@@ -269,6 +295,7 @@
 1|c128_phase|2400|sh cores/c128/sim/run_phase.sh
 1|c128_chr|2400|sh cores/c128/sim/run_chr.sh
 1|c128_regs|300|sh cores/c128/sim/run_regs.sh
+1|c128_pot|600|sh cores/c128/sim/run_pot.sh
 # T143 (Neo Geo large core, MiSTer NeoGeo_MiSTer ffaab14 in cores/neogeo/rtl, glue in cores/neogeo/trx): Verilator benches of cores/neogeo/sim, generated bytes, no BIOS, no game.
 2|neogeo_mover|1800|sh cores/neogeo/sim/run.sh mover
 2|neogeo_p68k|3600|sh cores/neogeo/sim/run.sh p68k
@@ -279,10 +306,10 @@
 2|neogeo_sprites|5400|sh cores/neogeo/sim/run.sh sprites
 1|neogeo_pad|300|sh cores/neogeo/sim/run.sh pad
 1|neogeo_pixw|300|sh cores/neogeo/sim/run.sh pixw
-# T140 S2 (the C128's analogue output, c128_avout.v and c128_yc.v, MiSTer yc_out.sv numbers): sync, blanking, burst, bars, PAL alternation in the four System Modes
+# T140 S2, T259 P5 (the C128's analogue output, c128_avout.v through cores/common/av_port.v and av_guard.v): sync, blanking, burst, bars, PAL alternation, hue in the four System Modes
 1|c128_avout|900|sh cores/c128/sim/run_avout.sh
-# T140 D24 item 1 (c128_avpins.v): every ball of the A/V port carries the bit of the word the board says (Y on the luma pin's group)
-1|c128_avpins|120|sh cores/c128/sim/run_avpins.sh
+# T259 D29: the C64SCPU's analogue output (c64scpu_avout.v): the C128's testbench with this core's module name, 3 / 6 serrated vsync lines, NTSC colour for NTSC-50
+1|c64scpu_avout|900|sh cores/c64scpu/sim/run_avout.sh
 # T140 D24 item 4: the C128 release build without the JTAG debug master, a dev build with --jtag (source guards)
 1|c128_variant|60|sh cores/c128/sim/run_variant.sh
 # T140 Q2b/Q2c (the C128 large core without Ethernet, WiFi UART kept: its copy of ultimate_sys.vhd with g_net = 0 by NO_NET): the Ethernet window acks, reads 0, eth pins/irq/dma idle under noise; guards: Ethernet inside the g_eth generate, uart_dma outside, core.toml NO_NET, top.v NET_ON = 0
@@ -299,28 +326,38 @@
 2|amiga_motorpath|2400|sh cores/amiga/sim/run_motorpath.sh
 # T159 D-all: the Atari core's case LED 1 (trx_sio_led in layer2_atari800.v): lit by the SIO command frame and the bytes of the answer, held ~95 ms, off after reset with the command line low
 1|atari_led|300|sh cores/atari800/sim/led/run.sh
-# T168 (DDT's mandelbrUlt as a partial core, cores/ddt_mandel): Verilator benches of cores/ddt_mandel/sim at the partition's real edge. The picture in the DDR2 buffer is compared
-# pixel for pixel with an independent Python model written from DDT's code (mandel_model.py). Tier 1: the wrapper drives nothing on the slot and the IEC bus (reads host/top.v and the wrapper; no simulator).
-2|ddt_mandel_pix|1800|sh cores/ddt_mandel/sim/run.sh pix
-2|ddt_mandel_joy|1800|sh cores/ddt_mandel/sim/run.sh joy
-1|ddt_mandel_pins|120|sh cores/ddt_mandel/sim/run_pins.sh ddt_mandel
 # T168 (DDT's look_ma_no_vic as a partial core, cores/ddt_novic): three pictures of the buffer in the DDR2 against novic_model.py (written from his code)
 2|ddt_novic_pix|1800|sh cores/ddt_novic/sim/run.sh pix
 1|ddt_novic_pins|120|sh cores/ddt_mandel/sim/run_pins.sh ddt_novic
 # T164 WP8 (G1): host/hdmi_out.v end to end, the GTP words decoded back to pixels and InfoFrames in 1080p50 (VIC path) and 576p50 (gear 5, pixel layer)
 2|hdmi_out|9000|sh host/sim/hdmi_out/run.sh
+# T265 P4: host/av_rgb.v (RGB out of the host) with the real pix_layer second requester, mig_arb and the MIG model: raster per standard, csync, FB, 11/16 levels, two-line average, 1:1 and crop, 4:3 squeeze, flip, std follows the core, off; the HDMI side reads the same buffer
+2|avrgb|7200|sh host/sim/avrgb/run.sh
+2|avrgb_rq|1800|sh host/sim/avrgb/run_rq.sh
+# T259 D34: av_rate.v (the A/V standard before the first measured frame; the NES copy)
+1|avrgb_rate|300|sh cores/nes/sim/run_rate.sh
+# T259 P5: the A/V port's foundation block (cores/common/av_port.v) in the four System Modes: levels (sync 0, blank 77, white 252 / RGB 175), burst position, length and level, the subcarrier measured over a frame, PAL alternation, hue decoded against the burst, RGB, off
+1|avport|900|ci/sim_iv.sh avport/tb_av_port.v -y cores/common
+# T259 P5: the timing guard (cores/common/av_guard.v) in front of av_port: 15 kHz PAL / NTSC rasters pass, 31 kHz, 100 Hz fields and a stopped raster go black, a 31 kHz band passes the 31 kHz raster
+1|avguard|900|ci/sim_iv.sh avport/tb_av_guard.v -y cores/common
 # T164 WP8 (S8): the VIC raster stays locked in 1080p (vic_scaler on hdmi_timing's counters, PAL and NTSC model, FRAMES frames each, default 100)
 2|vicscale|9000|sh host/sim/vicscale/run.sh
 # T175 S1: the probe engine of the Port Diagnostics core through its register window against a loop-back model (exact WAIT / timestamps / pin pulse, EDGES at the window's edge, time-to-flip, FIFO overflow, LOOP, GO, release at END / ABORT, live pins)
 1|diag_probe|900|sh cores/diag/sim/probe/run.sh
 # T175 D2: the open-drain joystick pads (released = the old pure input, 1024 combinations; drive low only; decouple) and their wiring in mono/top.v, layer2_diag.v, pins.xdc
 1|diag_pins|300|sh cores/diag/sim/pins/run.sh
-# T175 co-check: the step words the core application compiles from the four example tests run on the real probe engine (iverilog), the FIFO words / PCs / STATUS go to a file the application's own runner decodes (tests/coreapp/diag_co.cc); the result file is compared with the peripheral model
-1|diag_co|1500|sh cores/diag/sim/co/run.sh
+# T175 / T260 co-check: the step words the diag application compiles from the four example tests run on the real probe engine v2 (iverilog, the four side by side, cd32 about 15 minutes), the FIFO words / PCs / STATUS go to a file the application's own runner decodes (cores/diag/app/tests/diag_co.cc); the result file is compared with the peripheral model
+1|diag_co|2400|sh cores/diag/sim/co/run.sh
 # T201 S1: the diag core's A/V test picture encoder (diag_avout.v + diag_yc.v) word for word against the unedited copy of the C128 encoder, four standards
 1|diag_avenc|600|sh cores/diag/sim/avenc/run.sh
 # T201 S2, S10: every A/V knob register (0x50-0x5F of diag_regs.v) changes the encoder words as specified, live; the sync knobs (D4) give the specified csync (tb_avsync, a second top of tb_avregs.v, run beside it)
 1|diag_avregs|1500|sh cores/diag/sim/avregs/run.sh
+# T259 S1, S2, S3: the diag core's channel map (names / scan groups), channel probe, RGB mode and SYNCn / FB knobs through the register bus, on the ball vectors (tb_avmap, 40 units)
+1|diag_avmap|1500|sh cores/diag/sim/avmap/run.sh
+# T277 S1, S2: the POT measurement block of the diag core (pot_meas.v, register page 090-097) against a modelled 1351, a paddle, an idle line and a line that never rises: SID rhythm PAL / NTSC, counts, no-crossing, DIS / ADJ settings, pin mux
+1|diag_pot|300|sh cores/diag/sim/pot/run.sh
+# T275 S3, S5: the diag core's own HDMI encoder (mono/host/hdmi_enc) decoded packet by packet in 720p50 and 1080p50 for the six audio variants (V0-V5 of aud_cfg): N / CTS / sample rate, the IEC 60958 channel status over 192 frames, the audio InfoFrame, the schedule, the aud_mon snapshot; each variant changes exactly its field (tb_hdmiaudio.v), and the register page 0E0-0F5 (tb_audregs.v)
+1|diag_hdmiaudio|7200|sh cores/diag/sim/hdmiaudio/run.sh
 # T159 (iverilog + wiring check, seconds): the 1541 drive LEDs reach drive_leds_n through cores/c1541/drive_leds_map.v (motor alone: floppy lit, hard disk dark), per core
 1|c1541leds_c128|120|sh cores/c1541/sim/run_leds.sh c128
 1|c1541leds_c264|120|sh cores/c1541/sim/run_leds.sh c264
@@ -344,7 +381,7 @@
 1|c64scpu_speed|3600|sh cores/c64scpu/sim/run_speed.sh
 # T182 step 5: the mirroring bench (spec T182 S5, 5.7): the 65816 at 20 MHz writes screen / probe pages in nine optimisation modes; the C64 RAM, the VIC's picture and the PHI2 cycles of the loops against the VICE model. Controls: NOMIRROR, MIRRWIN, WBALL, NORETRY.
 1|c64scpu_mirror|5400|sh cores/c64scpu/sim/run_mirror.sh
-# T182 step 6: the interrupt / vector bench (spec T182 S9 and the native-mode part of S3, 5.8): handler counts after 100,000 PHI2 cycles for CIA / VIC / RESTORE sources in emulation and native mode, with and without the vector reroute, BRK / COP, and a native 16-bit program in SuperRAM against the model. Controls: NOREROUTE, EMUONLY.
+# T182 step 6: the interrupt / vector bench (spec T182 S9 and the native-mode part of S3, 5.8): handler counts after 100,000 PHI2 cycles for CIA / VIC / RESTORE sources in emulation and native mode, with and without the vector reroute, BRK / COP, and a native 16-bit program in SuperRAM against the model; T241 phases 7-9: VIC IRQs acknowledged by ASL/INC $D019 in emulation mode, and the write counts of an RMW in both modes; T241 S2 phases 10-12: an IRQ that rises in the high half of an instruction's last cycle is taken after the next instruction (10), RTI takes 6 cycles in emulation mode (11) and 7 in native mode (12, a guard). Controls: NOREROUTE, EMUONLY.
 1|c64scpu_irq|7200|sh cores/c64scpu/sim/run_irq.sh
 # T208 S1-S3 (Metal Dust): synthetic SuperCPU ROMs of our own (tools/gen_c64scpu_mdust.py) drive the game's write stream (mirror queue vs the VIC's copy, n_wlost), the HUD IRQ's I/O write spacing (cold and warm code, against a port of the VICE accounting) the crack menu's raster IRQ at 20 and 1 MHz (once per frame), the stars' raster IRQ chain against the VICE accounting on badlines (BA hold of I/O writes, chain runs every frame), and the code cache's next-line prefetch (S5: the HUD stage stays at writes + 1 with its code evicted every frame; self-modifying code that stores into the line being prefetched).
 1|c64scpu_mdust|3600|sh cores/c64scpu/sim/run_mdust.sh
@@ -353,6 +390,9 @@
 1|c128_vicpic|1800|sh cores/c128/sim/run_vicpic.sh
 1|c128_vicshow|7200|sh cores/c128/sim/run_vicshow.sh
 1|c128_act|120|sh cores/c128/sim/run_act.sh
+# T170: the fast serial wiring, the bus with SRQ and the bus trace (iverilog); CIA 1's serial register behind the wiring (Verilator)
+1|c128_iec|120|sh cores/c128/sim/run_iec.sh
+1|c128_iec_cia|600|sh cores/c128/sim/run_iec_cia.sh
 1|c128_vicpic_tear|3600|sh cores/c128/sim/run_vicpic_tear.sh
 # T222 (S1-S6): this core's copy of the host video files (cores/c64scpu/mono/host) with the HDMI rows and scales of TRX64-Ultimate's U16: the timing per row, the mode request / scale register, the TMDS bit repeater, vic_scaler on hdmi_timing (7 rows x 3 scales + 3 controls), c64_text's geometry, hdmi_out end to end (1080p50 and 576p50 from the GTP words)
 1|c64scpu_hdmi_timing|900|sh cores/c64scpu/sim/hdmi/run_one.sh tb_hdmi_timing.v
@@ -361,3 +401,6 @@
 1|c64scpu_scaler|2400|JOBS=3 sh cores/c64scpu/sim/hdmi/run_scaler.sh
 1|c64scpu_text_geom|1800|JOBS=3 sh cores/c64scpu/sim/hdmi/run_text.sh
 2|c64scpu_hdmi_out|9000|sh cores/c64scpu/sim/hdmi/run_hdmi_out.sh
+# T282 (Defender, Dar's machine as changed, cores/defender): the bench of the app's path with a 6809 test program (no ROM), the pad inputs, the pin check
+1|defender|900|sh cores/defender/sim/run.sh
+1|defender_pins|120|sh cores/defender/sim/run_pins.sh

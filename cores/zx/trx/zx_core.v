@@ -88,7 +88,12 @@ module zx_core #(
     input  wire        e_rdy,
     output wire [127:0] e_wdf_data,
     output wire [15:0] e_wdf_mask,
-    output wire        e_wdf_wren
+    output wire        e_wdf_wren,
+
+    // T259 D30: the ULA's line and vertical sync, sys_clk, one clock after the ULA, high in the pulse (ula.sv HSync, VSync): layer 2 measures the
+    // raster's rate from them, the standard of the A/V port's scan-out of the frame buffer
+    output reg         av_hs = 1'b0,
+    output reg         av_vs = 1'b0
 );
     // ================================================================ the app's settings (cpu_clk) into sys_clk
     wire [7:0]  r_ctrl;
@@ -377,6 +382,7 @@ module zx_core #(
     wire [4:0] lv5 = I ? 5'd31 : 5'd26;
     wire [5:0] lv6 = I ? 6'd63 : 6'd53;
     wire [15:0] rgb565 = {R ? lv5 : 5'd0, G ? lv6 : 6'd0, B ? lv5 : 5'd0};
+    always @(posedge sys_clk) begin av_hs <= HSync; av_vs <= VSync; end
     reg  [15:0] rgb_d = 16'd0;
     always @(posedge sys_clk) if (ce_7mp) rgb_d <= rgb565;
     wire [15:0] rgb_w = rgb565;

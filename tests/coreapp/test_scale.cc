@@ -32,7 +32,7 @@ bool video_apply_gateware(int sys, int hdmi)
 bool video_gateware_present(void) { return true; }
 int video_gateware_row(void) { return g_gw_row; }
 
-const CoreDesc *const core_table[] = { &atari800_desc, &nes_desc, &amiga_desc, &amiga1200_desc, &testcore::desc, 0 };
+const CoreDesc *const core_table[] = { &testcore::desc, 0 };   // T239.5 D13: the shared unit scale stands on no core (the layout table)
 
 struct L { int w, h, hdmi, sys, mode, bx, by, ow, oh, x0, y0; };
 
@@ -95,7 +95,8 @@ bool video_set_scale_gateware(int scale) { g_vic_scale_written = scale; return t
 // T234: the picture rows of a core whose gateware has Frame follow (the Amiga cores): the item, its place on F5 Video, the write, the stored value
 static void follow_item()
 {
-    for (const CoreDesc *d : { &amiga_desc, &amiga1200_desc }) {
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    for (const CoreDesc *d : { &SC_REC }) {
         Setting items[SETTINGS_MAX + 4]; CoreDesc ext;
         PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50, false, false, true };
         CHECK(!picture_extend(d, &ext, items, &env));
@@ -109,6 +110,7 @@ static void follow_item()
         const MenuGroupRoute *rt = menu_route_of(f);                              // D5: with the other picture rows, F5 Video
         CHECK(rt != 0);
         if (rt) { CHECK_STR(rt->area, "F5"); CHECK_STR(rt->tab, "video"); }
+        menu_place_groups(menu_place_base(), items, ext.nsettings);                // D32: the group of a base row comes from the base UI TOML, not from picture_extend
         CHECK_EQ(ext.settings[picture_index(&ext)].group != 0 && !strcmp(ext.settings[picture_index(&ext)].group, f.group), 1);
         OpRegistry reg; picture_register(reg);
         CHECK(reg.find_op(FOLLOW_OP) != 0);
@@ -118,17 +120,13 @@ static void follow_item()
         CHECK_EQ(ext.nsettings, d->nsettings + 3);
         CHECK_EQ(follow_index(&ext), -1);
     }
+#endif
     // a core that draws its own picture has no frame buffer: no item even where the gateware has the register
-    { CoreDesc own = nes_desc; own.video.w = 0;
-      Setting items[SETTINGS_MAX + 4]; CoreDesc ext;
-      PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50, false, false, true };
-      CHECK(!picture_extend(&own, &ext, items, &env));
-      CHECK_EQ(follow_index(&ext), -1);
-    }
     // a descriptor may not declare the key itself
-    { CoreDesc bad = amiga1200_desc; Setting s[SETTINGS_MAX + 4]; CoreDesc ext;
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    { CoreDesc bad = SC_REC; Setting s[SETTINGS_MAX + 4]; CoreDesc ext;
       static const char *const v[2] = { "Off", "On" };
-      for (int i = 0; i < bad.nsettings; i++) { s[i] = amiga1200_desc.settings[i]; }
+      for (int i = 0; i < bad.nsettings; i++) { s[i] = SC_REC.settings[i]; }
       s[bad.nsettings] = Setting(); s[bad.nsettings].key = "Frame follow"; s[bad.nsettings].values = v; s[bad.nsettings].nvalues = 2;
       bad.settings = s; bad.nsettings++;
       Setting items[SETTINGS_MAX + 4];
@@ -138,25 +136,26 @@ static void follow_item()
     // the apply writes the register, the stored value is read back after a restart and applied by picture_start before the mode
     { Setting items[SETTINGS_MAX + 4]; CoreDesc ext; FakeIo io; FakeFs fs; PxRec px;
       PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50, false, false, true };
-      CHECK(!picture_extend(&amiga1200_desc, &ext, items, &env));
+      CHECK(!picture_extend(&SC_REC, &ext, items, &env));
       int fi = follow_index(&ext);
-      { Settings st(ext.settings, ext.nsettings, amiga1200_desc.store, &fs, "/usb0/cores/x.cfg", 0);
+      { Settings st(ext.settings, ext.nsettings, SC_REC.store, &fs, "/usb0/cores/x.cfg", 0);
         st.load();
         CHECK_EQ(st.value(fi), 0);                                               // a start with no stored settings: Off
         CHECK(st.set(fi, 1));
         CHECK(st.save());
       }
-      Settings st2(ext.settings, ext.nsettings, amiga1200_desc.store, &fs, "/usb0/cores/x.cfg", 0);   // after a restart
+      Settings st2(ext.settings, ext.nsettings, SC_REC.store, &fs, "/usb0/cores/x.cfg", 0);   // after a restart
       st2.load();
       CHECK_EQ(st2.value(fi), 1);
       CoreCtx c; memset(&c, 0, sizeof(c)); c.desc = &ext; c.io = &io; c.fs = &fs; c.settings = &st2;
-      Video vid(amiga1200_desc.video, &px, &io); c.video = &vid;
+      Video vid(SC_REC.video, &px, &io); c.video = &vid;
       g_gw_row = 2; g_gw_ok = true; g_follow_written = -1;
       picture_start(&c, VID_SYS_PAL50, VID_HDMI_1080P);
       CHECK_EQ(g_follow_written, 1);
       follow_apply(&c, 0);
       CHECK_EQ(g_follow_written, 0);
     }
+#endif
 }
 
 struct Rig {
@@ -181,12 +180,13 @@ struct Rig {
 static void items_and_apply()
 {
     // T164 G14: Picture, Scale and Smoothing for every frame-buffer core on a gateware host; a host without it (an old firmware) has Picture alone
-    { Rig r(&amiga1200_desc);
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    { Rig r(&SC_REC);
       CHECK(!r.why);
-      CHECK_EQ(r.ext.nsettings, amiga1200_desc.nsettings + 3);
-      CHECK_EQ(picture_index(&r.ext), amiga1200_desc.nsettings);
-      CHECK_EQ(scale_index(&r.ext), amiga1200_desc.nsettings + 1);
-      CHECK_EQ(smooth_index(&r.ext), amiga1200_desc.nsettings + 2);
+      CHECK_EQ(r.ext.nsettings, SC_REC.nsettings + 3);
+      CHECK_EQ(picture_index(&r.ext), SC_REC.nsettings);
+      CHECK_EQ(scale_index(&r.ext), SC_REC.nsettings + 1);
+      CHECK_EQ(smooth_index(&r.ext), SC_REC.nsettings + 2);
       { const Setting &m = r.ext.settings[smooth_index(&r.ext)];
         CHECK_STR(m.key, "Smoothing"); CHECK_EQ(m.nvalues, 2); CHECK_STR(m.values[0], "Off"); CHECK_STR(m.values[1], "On"); CHECK_EQ(m.def, 0); }
       CHECK(scale_index(&r.ext) >= 0);
@@ -199,13 +199,18 @@ static void items_and_apply()
           CHECK_EQ(s.def, 0);
           CHECK(s.when == WHEN_LIVE);
       }
-      CHECK(!desc_check(&amiga1200_desc));
+      CHECK(!desc_check(&SC_REC));
       OpRegistry reg; picture_register(reg);
       CHECK(reg.find_op(SCALE_OP) != 0);
       CHECK(reg.find_op(SMOOTH_OP) != 0);
     }
+#endif
     // every frame-buffer core has them, not only the A1200 (the A500, the Atari and the NES too) ...
-    const CoreDesc *others[] = { &amiga_desc, &atari800_desc, &nes_desc, 0 };
+#ifdef SC_REC
+    const CoreDesc *others[] = { &SC_REC, 0 };
+#else
+    const CoreDesc *others[] = { 0 };                         // the shared unit has no frame-buffer core
+#endif
     for (const CoreDesc *const *p = others; *p; p++) {
         Rig r(*p);
         CHECK_EQ(r.ext.nsettings, (*p)->nsettings + 3);
@@ -218,47 +223,10 @@ static void items_and_apply()
         CHECK_EQ(smooth_index(&o.ext), -1);
     }
     // a core that draws its own picture has no frame buffer to scale
-    { CoreDesc own = nes_desc; own.video.w = 0;
-      Rig r(&own);
-      CHECK_EQ(r.ext.nsettings, own.nsettings + 1);
-      CHECK_EQ(scale_index(&r.ext), -1);
-    }
     // T222: a core whose picture is the VIC through a gateware with the scale register: Picture and Scale (default Fit), no Smoothing; Scale writes 0x4F01
-    { CoreDesc own = nes_desc; own.video.w = 0;
-      Setting items[SETTINGS_MAX + 4]; CoreDesc ext;
-      PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50, true };
-      CHECK(!picture_extend(&own, &ext, items, &env));
-      CHECK_EQ(ext.nsettings, own.nsettings + 2);
-      CHECK_EQ(scale_index(&ext), own.nsettings + 1);
-      CHECK_EQ(smooth_index(&ext), -1);
-      CHECK_EQ(ext.settings[scale_index(&ext)].def, VID_SCALE_FIT);
-      FakeIo io; FakeFs fs; PxRec px; CoreCtx c; memset(&c, 0, sizeof(c)); c.desc = &ext; c.io = &io; c.fs = &fs;
-      g_vic_scale_written = -1;
-      scale_apply(&c, VID_SCALE_FILL);
-      CHECK_EQ(g_vic_scale_written, VID_SCALE_FILL);
-      // T228: TRX64-Ultimate's U16 mode_req answers version 1 with the C64-type flag; it holds the same seven rows and the System Mode's family, so
-      // trx64u's Picture list is the VIC path's (as on the version 2 gateware above), not the full list of both families with the PC rows it refuses
-      std::vector<std::string> vic;
-      for (int i = 0; i < ext.settings[picture_index(&ext)].nvalues; i++) vic.push_back(ext.settings[picture_index(&ext)].values[i]);
-      GwStatus u16 = GwStatus();
-      u16.present = true; u16.version = 1; u16.flags = GW_F_C64_TYPE | GW_F_RUNNING;
-      env.vic_scale = video_gw_has_scale(u16);
-      CHECK(env.vic_scale);
-      CHECK(!picture_extend(&own, &ext, items, &env));
-      CHECK_EQ(scale_index(&ext), own.nsettings + 1);
-      const Setting &pic = ext.settings[picture_index(&ext)];
-      CHECK_EQ(pic.nvalues, (int)vic.size());
-      for (int i = 0; i < pic.nvalues && i < (int)vic.size(); i++) {
-          CHECK_STR(pic.values[i], vic[i].c_str());
-          CHECK(!strstr(pic.values[i], "1024") && !strstr(pic.values[i], " Hz)"));   // no 1024 x 768 / 1280 x 1024 row, no rate of the other family
-      }
-      env.vic_scale = false;                                                    // a gateware without it: Picture alone, as before
-      CHECK(!picture_extend(&own, &ext, items, &env));
-      CHECK_EQ(ext.nsettings, own.nsettings + 1);
-      CHECK_EQ(scale_index(&ext), -1);
-    }
     // Smoothing (Q3): the scaler's register follows the item, written with every layer set so that it survives the menu
-    { Rig r(&amiga1200_desc);
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    { Rig r(&SC_REC);
       picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
       r.vid->init(); r.vid->show();
       CHECK_EQ(r.px.last(PX_CTRL) & 0x40u, 0u);
@@ -270,14 +238,10 @@ static void items_and_apply()
       smooth_apply(&r.c, 0);
       CHECK_EQ(r.px.last(PX_CTRL) & 0x40u, 0u);
     }
-    { Rig r(&nes_desc, false);                                   // an old host has no such register: never written
-      picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
-      r.vid->init(); r.vid->show();
-      smooth_apply(&r.c, 1);
-      CHECK_EQ(r.px.last(PX_CTRL) & 0x40u, 0u);
-    }
+#endif
     // the mode goes to the gateware when it answers, to the firmware otherwise
-    { Rig r(&amiga1200_desc);
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    { Rig r(&SC_REC);
       g_fw.clear(); g_gw.clear();
       picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
       CHECK(g_fw.empty() && g_gw.empty());                       // Auto: the A1200 wants what the screen has (1440 x 1080 at 1080p)
@@ -317,7 +281,7 @@ static void items_and_apply()
         }
         CHECK_EQ(n, 9);
         for (int v = 1; v <= n; v++) {
-            Rig r(&amiga1200_desc);
+            Rig r(&SC_REC);
             g_fw.clear(); g_gw.clear();
             picture_start(&r.c, sys, VID_HDMI_1080P);                // the gateware starts in 1080p; a 60 Hz host asks for the 60 Hz family at once
             size_t before = g_gw.size();
@@ -341,21 +305,16 @@ static void items_and_apply()
             CHECK_STR(r.ext.settings[idx].values[v], lbl);
         }
     }
+#endif
     // the gateware starts in 1080p at 50 Hz: a host that was handed 60 Hz (or anything else) does not make it so
-    { Rig r(&amiga1200_desc);
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    { Rig r(&SC_REC);
       g_fw.clear(); g_gw.clear();
       picture_start(&r.c, VID_SYS_NTSC60, VID_HDMI_1080P);
       CHECK(g_fw.empty() && g_gw.size() == 1 && g_gw[0] == std::make_pair((int)VID_SYS_NTSC60, (int)VID_HDMI_1080P));
       CHECK_EQ(r.vid->mode(), VID_HDMI_1080P);
     }
-    { Rig r(&nes_desc, false);
-      g_fw.clear(); g_gw.clear(); video_current = 0;
-      picture_apply(&r.c, 2);
-      CHECK(g_gw.empty() && g_fw.size() == 1);
-      scale_apply(&r.c, VID_SCALE_FILL);                         // no effect on a host without the gateware
-      CHECK_EQ(r.vid->scale_mode(), 0);
-      CHECK_EQ(r.vid->scale(), 3);
-    }
+#endif
 }
 
 // T107 5.9 (Alex, 2026-10-30): the menu canvas (960 x 540, laid out for 540 lines) at a whole-number factor max(1, active height / 540), centred in the
@@ -369,10 +328,11 @@ static void menu_places()
         { pv(VID_HDMI_800x600),   1,   0,   0, 800, 600 },                 // D10a: narrower than 960: the canvas is the frame, the compact layout, nothing cut
         { pv(VID_HDMI_1024x768),  1,  32, 114, 960, 540 },
         { pv(VID_HDMI_1280x1024), 1, 160, 242, 960, 540 },
-        { pv(VID_HDMI_480_576),   1,   0,   0, 720, 576 },                 // 576p under PAL: 720 x 576, the canvas is the frame
+        { pv(VID_HDMI_480_576),   1,   0,  18, 720, 540 },                 // 576p under PAL: 720 x 540, 18 lines down (T259 D17: PAL overscan)
         { pv(VID_HDMI_1080P),     2,   0,   0, 960, 540 },                 // and back: the menu is not left at the small size
     };
-    Rig r(&amiga1200_desc);
+#ifdef SC_REC                // the Amiga's record: the two Amiga apps (T239.5 D13: the Amiga 500's cases are its unit amiga_scale)
+    Rig r(&SC_REC);
     g_gw.clear();
     picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
     CHECK(!r.px.place.empty());                                  // at start-up, before the menu was ever up
@@ -404,11 +364,8 @@ static void menu_places()
         const PxRec::Pl &g = r.px.place.back();
         CHECK(g.x == 160 && g.y == 90 && g.w == 960 && g.h == 540);
     }
+#endif
     // a core on a host without the gateware keeps the layer the way it was: no place at all
-    { Rig n(&nes_desc, false);
-      picture_apply(&n.c, 2);
-      CHECK(n.px.place.empty());
-    }
 }
 
 int main()

@@ -191,10 +191,14 @@ module c64_top_c64scpu #(
   output wire       tape_cass_motor_n,
   output wire       tape_write,
 
-  // POT (T103, c64u): the four comparator levels of the joystick ports (X1, Y1, X2, Y2; 1 = the capacitor has
-  // reached the threshold, hypothesis T47 4.6) and the discharge request (the SID's discharge phase)
+  // POT (T103, c64u; T269): the four comparator levels of the joystick ports (X1, Y1, X2, Y2; 1 = the line is above the
+  // threshold, idle 1, T175), the SID's discharge phase (pot_dis: layer 2 drives PADDLE_DIS / PADDLE_ADJ from it as POT_PINS says),
+  // and the mouse port's generator: POT_MODE b0 and the two values POT_X1 / POT_Y1 (c64u_io.v, the app's clock; a USB mouse as a 1351)
   input  wire [3:0] pot_cmp,
   output wire       pot_dis,
+  input  wire [3:0] pot_mode,
+  input  wire [7:0] pot_x1,
+  input  wire [7:0] pot_y1,
 
   // PS2 emulation
   output wire       ps2_fifo_rd_en,
@@ -742,7 +746,6 @@ wire       sid_hit_bus  = sid_hit || sock_hit != 2'b00;
 wire [7:0] sid_dout_bus = sock_hit != 2'b00 ? sock_dout : sid_dout;
 
 `ifdef SID_REDIP
-assign pot_dis = 1'b0;
 assign sid_hit = 1'b1;
 assign sid_fhit = 1'b0;      // the two-SID reDIP has no op FIFO: every SID access of the turbo CPU is a bus cycle
 assign sid_frd = 8'd0;
@@ -750,7 +753,8 @@ assign sid_f_full = 1'b0;
 assign sid_f_empty = 1'b1;
 assign sid_f_quiet = 1'b1;
 assign sid_lv_data = 8'd0;
-c64_redip_sid c64_redip_sid_0 (
+// T269 D1: the copy of the vendor wrapper that hands out the SID's discharge phase (cores/c64u/c64_redip_sid_pot.v)
+c64_redip_sid_pot c64_redip_sid_0 (
   .clk                 (clk),
   .reset               (cpu_reset),
   .clk_phi             (vic_clk_phi),
@@ -770,7 +774,8 @@ c64_redip_sid c64_redip_sid_0 (
   .sid_pan             (sid_pan),
   .sid_auto_mono       (sid_auto_mono),
   .pot_x               (sid_pot_x),
-  .pot_y               (sid_pot_y)
+  .pot_y               (sid_pot_y),
+  .pot_dis             (pot_dis)
 );
 `else
 c64_trx_sid_c64u c64_trx_sid_0 (
@@ -989,6 +994,12 @@ wire [7:0] hid_key_3;
 wire [7:0] hid_key_4;
 wire [7:0] hid_key_5;
 
+// T269 D10: the USB mouse's port is masked for every joystick source and driven by the mouse's buttons (pot_port.v mouse_mask)
+wire [9:0] joy_a_k, joy_b_k;
+wire [1:0] joy_emu_k;
+mouse_mask mouse_mask_0 (.clk(clk), .mode(pot_mode), .joy_a(joy_a | {5'b0, ext_joy1}), .joy_b(joy_b | {5'b0, ext_joy2}), .emu(flags[10:9]),
+  .joy_a_k(joy_a_k), .joy_b_k(joy_b_k), .emu_k(joy_emu_k));
+
 c64_keyboard #(
   .CLK_FREQUENCY(SYS_CLK_FREQUENCY)
 ) c64_keyboard_0 (
@@ -1010,11 +1021,11 @@ c64_keyboard #(
   .freeze_pulse         (kbd_freeze_pulse),
   .pot_x                (joy_pot_x),
   .pot_y                (joy_pot_y),
-  .joy_emulation        (flags[10:9]),
+  .joy_emulation        (joy_emu_k),
   .joy_invert           (flags[7]),
   .joy_button_space     (flags[8]),
-  .joy_a                (joy_a | {5'b0, ext_joy1}),
-  .joy_b                (joy_b | {5'b0, ext_joy2}),
+  .joy_a                (joy_a_k),
+  .joy_b                (joy_b_k),
   .hid_key_report       (hid_key_report),
   .hid_key_modifiers    (hid_key_modifiers),
   .hid_key_0            (hid_key_0),
@@ -1029,11 +1040,17 @@ c64_keyboard #(
 );
 
 // The paddle port in use is the one CIA 1 port A selects (bit 6 = port 1, bit 7 = port 2, as the keyboard's
-// POT lines do); the comparator of a port is OR-ed with the joystick buttons that pull the line.
+// POT lines do); the comparator of a port is OR-ed with the joystick buttons that pull the line. T269 D3: while POT_MODE b0 is
+// set, the mouse port's two inputs (port 2 while POT_MODE b1 is set) come from the generator (POT_X1 / POT_Y1), timed on the SID's own strobe and discharge phase
+// (cores/c64u/pot_port.v).
 wire pot_sel1 = cia1_pa_out[6] || !cia1_ddra[6];
 wire pot_sel2 = cia1_pa_out[7] || !cia1_ddra[7];
-assign sid_pot_x = joy_pot_x || (pot_sel1 && pot_cmp[0]) || (pot_sel2 && pot_cmp[2]);
-assign sid_pot_y = joy_pot_y || (pot_sel1 && pot_cmp[1]) || (pot_sel2 && pot_cmp[3]);
+pot_port #(.VC20(0)) pot_port_0 (
+  .clk(clk), .cyc(vic_phi2_n && !vic_stall), .dis_i(pot_dis),
+  .sel1(pot_sel1), .sel2(pot_sel2), .cmp(pot_cmp), .btn({joy_pot_y, joy_pot_x}),
+  .mode(pot_mode[0]), .port2(pot_mode[1]), .x1(pot_x1), .y1(pot_y1),
+  .charged({sid_pot_y, sid_pot_x}), .dis(), .potx(), .poty()
+);
 
 // ---------------------------------------------------------------------------
 // the cassette port (c64u: the streamer and the recorder are outside, c64u_tape.v)

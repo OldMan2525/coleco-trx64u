@@ -11,6 +11,7 @@
 
 #include "ctx.h"
 #include "ops.h"
+#include "svc_wb.h"
 
 #define WB_BLOCK_SHIFT 13                    // the map of changes has one bit per 8 KiB of image
 #define WB_BLOCKS_MAX  1024                  // 8 MiB of image: EasyFlash 3's window (the others are addressed with 4 MiB)
@@ -55,6 +56,11 @@ struct WbMedium {
     void *user;                          // the writer's, kept by the owner for as long as the medium is registered
     bool may_create;                     // the file may not exist yet (a battery save the game has never written): the old file is then null for the writer
     void (*hold)(void *user, bool on);   // optional: the machine must not change the medium while the writer reads it (flash operations wait)
+    // optional, with hold (T154 D6): called under the hold right after the changes are taken. 0: the medium has copied what its writer reads of the
+    // machine, so the hold ends before the file is written and the machine's flash goes on meanwhile; else the hold lasts the write. unsnap drops the
+    // copy after the write (called only after a snap that returned 0).
+    int (*snap)(void *user, const WbDirty &dirty);
+    void (*unsnap)(void *user);
 };
 
 void wb_attach(CoreCtx *c, WbPort *port);                      // once, at the start: the port, and the mode from the setting
@@ -67,6 +73,8 @@ void wb_register(const WbMedium &m);
 void wb_unregister(void);
 bool wb_active(void);
 const char *wb_path(void);
+void *wb_user(void);                                           // the registered medium's `user` (null when none): who owns the medium is told by it
+CoreCtx *wb_ctx(void);                                         // the context the service was attached with
 
 // The change source, callable from the interrupt: the bytes [off, off+len) of the image changed / the second part changed.
 void wb_mark(uint32_t off, uint32_t len);
@@ -76,6 +84,8 @@ bool wb_pending(void);                                         // a change the f
 bool wb_due(void);                                             // ... and quiet for WB_QUIET_MS, or WB_MAX_AGE_MS old, or a flush was asked for
 void wb_request_flush(void);
 void wb_forget(void);                                          // the change is not wanted in the file ("No"): the map is cleared, the image stays
+void wb_unmarked(void);                                        // the image changed in a way that marks no block (a state restored into it, D51): the next
+                                                               // write takes every block from the machine with the hold over it (T154 D6)
 
 // Auto: the file is written now when there is a change; the action that follows runs after. 0 when nothing was to be done or it was written, 1
 // when it failed (msg says why, and a note for the screen is set). Off and Ask do nothing: Ask has its question at the menu's open.
@@ -87,11 +97,11 @@ bool wb_menu_open(CoreCtx *c, char *question, int qlen, char *note, int nlen);
 // The answer to the question: Yes writes (0 or 1 and a reason), No drops the change.
 int wb_answer(CoreCtx *c, bool yes, char *msg, int msglen);
 
-// The background step (an operation polled every WB_POLL_MS): with Auto, a change that is due is written.
+// The background step (an operation polled every WB_POLL_MS): with Auto, a change that is due is written; mounts_pass then stores the slots a library notified.
 #define WB_POLL_MS 250
 int wb_poll(CoreCtx *c);
 
-void wb_register_ops(OpRegistry &r);                           // writeback.mode (the apply of the setting) and writeback.poll
+void wb_register_ops(OpRegistry &r);                           // writeback.mode (the apply of the setting), writeback.poll, writeback.flush (write the registered medium now, as the setting says)
 
 // ---- a medium that is a raw image, the file being the bytes as they are (a battery RAM save, T154 P4) ---------------------------------------
 struct WbRaw {
@@ -106,5 +116,25 @@ int wb_raw_write(CoreCtx *c, void *user, CoreFile *old, CoreFile *out, const WbD
 bool wb_save_path(CoreCtx *c, const char *game_path, char *out, int outlen);
 // At the start of a game: the save file's bytes, up to size. The count read, 0 when there is no file (a fresh game) - the core puts them into the machine.
 int wb_raw_load(CoreCtx *c, const char *path, void *buf, uint32_t size);
+
+// A file of a library's writer (svc_wb.h): the base's CoreFile behind a handle; valid during the writer's call.
+struct SvcWbFile {
+    CoreFile *f;
+};
+
+// ---- the service for libraries (T239.3 D51, svc_wb.h): the group api->wb answers through it. The owner is the image whose code makes the call (LibLoader::owner_at);
+// the medium a library registers is the service's one medium, so the base's own drivers and the libraries exclude each other.
+class WbLibSvc {
+public:
+    virtual ~WbLibSvc() { }
+    virtual int add(int owner, const SvcWbMedium *m) = 0;
+    virtual int remove(int owner) = 0;
+    virtual int write_now(int owner, char *msg, int msglen) = 0;
+    virtual int pending(int owner) = 0;
+    virtual void mark(uint32_t off, uint32_t len) = 0;         // of the library's medium only; callable from the interrupt
+    virtual void mark_aux() = 0;
+    virtual void drop_owner(int owner) = 0;                    // the image goes: Auto writes what is pending, then the medium is dropped
+};
+WbLibSvc *wb_lib_svc(void);
 
 #endif

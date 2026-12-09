@@ -85,6 +85,11 @@ module hdmi_out #(
     // audio: the samples held in the mclk domain, a toggle per sample
     input  wire [47:0] snd_hold,
     input  wire        snd_tgl,
+    // the A/V port (av_rgb.v, PORT 1): the words are registers in sys_clk (IOB flops), AVID_CLK is top's ODDR on the inverted sys_clk
+    output wire [7:0]  av_r, av_g, av_b,
+    output wire        av_syn_n, av_fb,
+    input  wire        av_v60,           // the machine's 60 Hz rate (top.v's line count, any clock, quasi static): the scan-out's standard
+    input  wire [1:0]  vmode_sys,        // sys_clk: the System Mode in use (the scan-out's line follows the clock, av_rgb.v)
 
     // status
     output wire        gt_ready,
@@ -110,14 +115,17 @@ module hdmi_out #(
     rst_sync rs_pix (.clk(pix_clk), .arst(~pix_locked), .rst(pix_rst));
 
     // ---- the mode: request and status (cpu_clk), the synthesizer (clk50), the timing (pix_clk)
+    wire [1:0]  av_mode, av_std;
     wire [3:0]  vm_mode, mode_pix, m_mode;
     wire        vm_rst, running;
     wire [7:0]  mr_rdata;
     wire        mr_rhit;
+    wire [1:0]  av_col;                     // T259 D32: the A/V colour system (0x4F0A b6:5)
     mode_req mreq (
         .clk_sys(cpu_clk), .we(ovl_we), .addr(ovl_addr), .wdata(ovl_wdata), .rdata(mr_rdata), .rhit(mr_rhit),
         .clk50(clk50), .c64_type(c64_type), .fam_v60(fam_v60), .vm_mode(vm_mode), .vm_rst(vm_rst),
-        .clk_pix(pix_clk), .mode_pix(mode_pix), .gt_ready(gt_ready), .pix_locked(pix_locked), .running(running), .mode_q(m_mode)
+        .clk_pix(pix_clk), .mode_pix(mode_pix), .gt_ready(gt_ready), .pix_locked(pix_locked), .running(running), .mode_q(m_mode),
+        .av_mode(av_mode), .av_col(av_col), .av_std(av_std)
     );
     cdce_mode i2c (.clk(clk50), .rst(cdce_rst | vm_rst), .scl_low(scl_low), .sda_low(sda_low), .done(i2c_done),
                    .mode(vm_mode), .lock(c64_type));
@@ -187,6 +195,16 @@ module hdmi_out #(
     );
 
     // ---- the pixel layer (DDR2) on top of that, and the still capture
+    wire [6:0]   avc_ctrl;
+    wire [15:0]  avc_w, avc_h, avc_stride;
+    wire [31:0]  avc_front, avc_back;
+    wire         avc_cfg, avc_fr, avc_bk;
+    wire         a_rq_tgl, a_rq_two, a_rq_pair, a_done_tgl, a_we_a, a_we_b;
+    wire [26:4]  a_rq_addr;
+    wire [15:0]  a_rq_stride;
+    wire [7:0]   a_rq_n;
+    wire [8:0]   a_wa;
+    wire [127:0] a_wd;
     wire [23:0] p_rgb;
     wire        p_de, p_hs, p_vs;
     wire [11:0] p_cx;
@@ -197,11 +215,28 @@ module hdmi_out #(
         .ui_clk(ui_clk), .ui_rst(ui_rst), .v_addr(v_addr), .v_cmd(v_cmd), .v_en(v_en),
         .v_rdy(v_rdy), .v_wdf_data(v_wdf_data), .v_wdf_mask(v_wdf_mask), .v_wdf_wren(v_wdf_wren),
         .v_rd_data(v_rd_data), .v_rd_data_valid(v_rd_data_valid), .v_urgent(v_urgent),
+        .av_ctrl(avc_ctrl), .av_w(avc_w), .av_h(avc_h), .av_stride(avc_stride), .av_front(avc_front), .av_back(avc_back),
+        .av_cfg_tgl(avc_cfg), .av_front_tgl(avc_fr), .av_back_tgl(avc_bk),
+        .a_rq_tgl(a_rq_tgl), .a_rq_addr(a_rq_addr), .a_rq_stride(a_rq_stride), .a_rq_n(a_rq_n), .a_rq_two(a_rq_two), .a_rq_pair(a_rq_pair),
+        .a_done_tgl(a_done_tgl), .a_we_a(a_we_a), .a_we_b(a_we_b), .a_wa(a_wa), .a_wd(a_wd),
         .vclk(sys_clk), .pix(pix_color), .px(pix_x), .py(pix_y), .v60(v60),
         .clk(pix_clk), .ce(pce), .hact(m_hact), .vact(m_vact), .xact0(m_xact0), .yact0(m_yact0),
         .rgb_in(o_rgb), .de_in(o_de), .hs_in(o_hs), .vs_in(o_vs), .cx_in(o_cx), .cy_in(o_cy),
         .rgb(p_rgb), .de(p_de), .hs(p_hs), .vs(p_vs), .cx(p_cx), .cy(p_cy)
     );
+
+    // ---- the A/V port: the same shown buffer at 15 kHz, at all times (the overlay's start line and the freeze text are not on it); the standard is
+    // the machine's rate, not 0x4F0A b3:2
+    av_rgb avr (
+        .cpu_clk(cpu_clk), .r_mode(av_mode), .r_std(av_v60 ? 2'd2 : 2'd1), .r_col(av_col),
+        .r_ctrl(avc_ctrl), .r_w(avc_w), .r_h(avc_h), .r_stride(avc_stride), .r_front(avc_front), .r_back(avc_back),
+        .cfg_tgl(avc_cfg), .front_tgl(avc_fr), .back_tgl(avc_bk),
+        .pix_y(pix_y), .vmode(vmode_sys),
+        .a_rq_tgl(a_rq_tgl), .a_rq_addr(a_rq_addr), .a_rq_stride(a_rq_stride), .a_rq_n(a_rq_n), .a_rq_two(a_rq_two), .a_rq_pair(a_rq_pair),
+        .a_done_tgl(a_done_tgl), .ui_clk(ui_clk), .a_we_a(a_we_a), .a_we_b(a_we_b), .a_wa(a_wa), .a_wd(a_wd),
+        .clk(sys_clk), .r_o(av_r), .g_o(av_g), .b_o(av_b), .syn_n(av_syn_n), .fb(av_fb)
+    );
+    wire _unused_av_std = &{1'b0, av_std};
 
     // ---- the freeze menu's C64 text on top: the still the app drew on the pixel layer stays below it
     wire [23:0] rgb;

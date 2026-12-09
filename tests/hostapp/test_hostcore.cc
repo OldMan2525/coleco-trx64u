@@ -19,6 +19,7 @@ extern bool stub_pic_ok, stub_pending, stub_video_moves;
 extern std::vector<std::string> stub_calls;
 extern bool stub_stage_ok, stub_swap_ok, stub_lock_ok;
 extern int stub_stage_cb_abort;
+extern int stub_av_applied, stub_avcol_applied, stub_av_core_calls;
 struct StubJump { };
 
 static int g_fail = 0, g_pass = 0;
@@ -29,7 +30,7 @@ static void legends()
 {
     CHECK_S(hc_foot(HCF_MENU), "UP/DOWN select    RETURN start    RIGHT configs    R check entry    V picture    any key stops the countdown");
     CHECK_S(hc_foot(HCF_BROWSE), "UP/DOWN select    RETURN open    A add    S start    RIGHT configs    C copy    M move    DEL twice deletes    LEFT up    V picture");
-    CHECK_S(hc_foot(HCF_EDIT), "UP/DOWN select    +/- move    D auto    C rename    LEFT/RIGHT config of this core    DEL twice removes");
+    CHECK_S(hc_foot(HCF_EDIT), "UP/DOWN select    +/- move    A auto    C rename    LEFT/RIGHT config of this core    DEL twice removes");
     CHECK_S(hc_foot(HCF_NET), "C colours    V picture");
     CHECK_S(hc_foot(HCF_SET), "UP/DOWN select    LEFT/RIGHT or RETURN change    V picture");
     CHECK_S(hc_foot(HCF_BR_MEDIA), "UP/DOWN select    RETURN open    F format as exFAT    V picture");
@@ -39,6 +40,9 @@ static void legends()
     CHECK_S(hc_foot(HCF_BR_PICK_COPY), "UP/DOWN select    RETURN opens a folder    LEFT up a folder    RETURN on .. or a file copies here    ESC cancels");
     CHECK_S(hc_foot(HCF_BR_PICK_MOVE), "UP/DOWN select    RETURN opens a folder    LEFT up a folder    RETURN on .. or a file moves here    ESC cancels");
     CHECK_S(hc_foot(HCF_BR_ASK), "RETURN replaces the file    any other key cancels");
+    CHECK_S(hc_foot(HCF_BR_ASK_REG), "RETURN or Y replaces the file    any other key cancels");      // T271 D14: Replace? Y/N
+    CHECK_S(hc_foot(HCF_BR_TXP), "UP/DOWN select    P register patch    C copy    M move    DEL twice deletes    LEFT up a folder    V picture");
+    CHECK_S(hc_foot(HCF_CFG_PATCH), "UP/DOWN pick    RETURN start    LEFT back    A auto");
     CHECK_S(hc_foot(HCF_BR_BACKUP), "UP/DOWN select    A add    S start    R restore    C copy    M move    DEL twice deletes    LEFT up    V picture");
     CHECK_S(hc_foot(HCF_BR_TXU), "UP/DOWN select    U update    C copy    M move    DEL twice deletes    LEFT up a folder    V picture");
     CHECK_S(hc_foot(HCF_BR_INSPECT), "UP/DOWN select    RIGHT open folder    LEFT up a folder    RETURN inspects a .cfw/.ue2    ESC back");
@@ -109,10 +113,10 @@ static void resolve()
     CHECK(hc_resolve(HCX_BROWSE_PICK, KEY_RIGHT) == HCA_BROWSE_ENTER && hc_resolve(HCX_BROWSE_INSPECT, KEY_RIGHT) == HCA_BROWSE_ENTER);
     CHECK(hc_resolve(HCX_BROWSE_PICK, 'c') == HCA_NONE && hc_resolve(HCX_BROWSE_INSPECT, 'a') == HCA_NONE);           // the copy / add keys do nothing in a pick
     CHECK(hc_resolve(HCX_BROWSE_PICK, KEY_BREAK) == HCA_BROWSE_PICK_CANCEL && hc_resolve(HCX_BROWSE_INSPECT, KEY_ESCAPE) == HCA_BROWSE_PICK_CANCEL);
-    CHECK(hc_resolve(HCX_BROWSE_ASK, KEY_RETURN) == HCA_BROWSE_REPLACE && hc_resolve(HCX_BROWSE_ASK, 'y') == HCA_BROWSE_REPLACE_CANCEL && hc_resolve(HCX_BROWSE_ASK, KEY_ESCAPE) == HCA_BROWSE_REPLACE_CANCEL);
+    CHECK(hc_resolve(HCX_BROWSE_ASK, KEY_RETURN) == HCA_BROWSE_REPLACE && hc_resolve(HCX_BROWSE_ASK, 'y') == HCA_BROWSE_REPLACE_CANCEL && hc_resolve(HCX_BROWSE_ASK_REG, 'y') == HCA_BROWSE_REPLACE && hc_resolve(HCX_BROWSE_ASK_REG, 'N') == HCA_BROWSE_REPLACE_CANCEL && hc_resolve(HCX_BROWSE_ASK, KEY_ESCAPE) == HCA_BROWSE_REPLACE_CANCEL);
     // the editor
     CHECK(hc_resolve(HCX_EDIT, '+') == HCA_ENTRY_MOVE_UP && hc_resolve(HCX_EDIT, '=') == HCA_ENTRY_MOVE_UP && hc_resolve(HCX_EDIT, '-') == HCA_ENTRY_MOVE_DOWN);
-    CHECK(hc_resolve(HCX_EDIT, KEY_BACK) == HCA_ENTRY_REMOVE && hc_resolve(HCX_EDIT, 'D') == HCA_ENTRY_DEFAULT && hc_resolve(HCX_EDIT, 'C') == HCA_ENTRY_RENAME);
+    CHECK(hc_resolve(HCX_EDIT, KEY_BACK) == HCA_ENTRY_REMOVE && hc_resolve(HCX_EDIT, 'A') == HCA_ENTRY_DEFAULT && hc_resolve(HCX_EDIT, 'C') == HCA_ENTRY_RENAME);
     // the settings: LEFT is -1, RIGHT / SPACE +1, RETURN +1 (its own intent for the legend)
     CHECK(hc_resolve(HCX_SET, KEY_LEFT) == HCA_SET_DEC && hc_resolve(HCX_SET, KEY_RIGHT) == HCA_SET_INC && hc_resolve(HCX_SET, KEY_SPACE) == HCA_SET_INC && hc_resolve(HCX_SET, KEY_RETURN) == HCA_SET_ACTIVATE);
     // the WiFi page and Cores and ROMs
@@ -205,6 +209,19 @@ static void commands()
         CHECK(hc_entry_add(nm, pa, "", 1, 1, 1) == HCR_OK);
     }
     CHECK(hc_entry_add("one too many", "/SD/y.cor", "", 1, 1, 1) == HCR_REFUSED && hc_cfg().n == BOOT_MAX);
+    // T254 D7: A on a firmware whose entry still has the name A gave it before T254 (the .bit header's) renames the entry in the same
+    // save; an entry with another name keeps it (T198 D17); the rename goes by the path, never by the name alone
+    fresh();
+    bootcfg_rename(&ref, 1, "Gideon 3.15");
+    bootcfg_add(&ref, "Gideon 3.15", "/SD/b.cor", "", 5, 6, 0);
+    CHECK(hc_entry_add("Gideon 3.15", "/SD/b.cor", "", 5, 6, 0, "Beta") == HCR_OK && fmt(hc_cfg()) == fmt(ref) && g_disk == fmt(ref) && g_saves == 1);
+    fresh();
+    bootcfg_add(&ref, "Gideon 3.15", "/SD/b.cor", "", 5, 6, 0);
+    CHECK(hc_entry_add("Gideon 3.15", "/SD/b.cor", "", 5, 6, 0, "u64_mk2_artix 2026/10/25 12:00:00") == HCR_OK && fmt(hc_cfg()) == fmt(ref)
+          && !strcmp(hc_cfg().e[1].name, "Beta"));
+    fresh();
+    bootcfg_add(&ref, "Gideon 3.15", "/SD/n.cor", "", 5, 6, 0);
+    CHECK(hc_entry_add("Gideon 3.15", "/SD/n.cor", "", 5, 6, 0, "Alpha") == HCR_OK && fmt(hc_cfg()) == fmt(ref) && !strcmp(hc_cfg().e[0].name, "Alpha"));
     // direct boot and autostart
     fresh();
     ref.direct = !ref.direct;
@@ -235,7 +252,7 @@ static void commands()
     g_disk = std::string(FIXTURE) + "video=0,2\n";
     stub_video_moves = true;
     g_saves = 0;
-    CHECK(hc_cfg_try_load() && stub_video_sys == 0 && stub_video_hdmi == 2 && g_saves == 1 && hc_cfg().vid_sys == -1 && hc_cfg().vid_hdmi == -1 && g_disk.find("video=-1,-1") != std::string::npos);
+    CHECK(hc_cfg_try_load() && stub_video_sys == 0 && stub_video_hdmi == 2 && g_saves == 1 && hc_cfg().vid_sys == -1 && hc_cfg().vid_hdmi == -1 && g_disk.find("video=-1,-1\n") != std::string::npos && stub_av_applied == 1);
     stub_video_moves = false;
 
     // the module settings go through the core
@@ -245,6 +262,24 @@ static void commands()
     CHECK(stub_protect == 0);
     hc_ftp_set(true);
     CHECK(stub_ftp == 1);
+    // T265 P4: the A/V port setting is kept in boot.cfg `video=` and written to the host at once
+    g_saves = 0;
+    hc_av_set(false);
+    CHECK(hc_cfg().vid_av == 0 && stub_av_applied == 0 && g_saves == 1 && g_disk.find(",0\n") != std::string::npos);
+    hc_av_set(1);
+    CHECK(hc_cfg().vid_av == 1 && stub_av_applied == 1 && g_saves == 2);
+    hc_av_set(2);                                     // T259 P5: S-Video, stored as 2 and written as 2
+    CHECK(hc_cfg().vid_av == 2 && stub_av_applied == 2 && g_saves == 3 && g_disk.find(",2\n") != std::string::npos);
+    // T259 D32: the colour system is the fourth field (Auto is not written), goes out with the mode, a mode change keeps it
+    hc_avcol_set(1);
+    CHECK(hc_cfg().vid_avcol == 1 && stub_avcol_applied == 1 && stub_av_applied == 2 && g_disk.find(",2,1\n") != std::string::npos);
+    hc_avcol_set(2);
+    CHECK(hc_cfg().vid_avcol == 2 && stub_avcol_applied == 2 && g_disk.find(",2,2\n") != std::string::npos);
+    hc_av_set(1);
+    CHECK(hc_cfg().vid_av == 1 && hc_cfg().vid_avcol == 2 && stub_av_applied == 1 && stub_avcol_applied == 2 && g_disk.find(",1,2\n") != std::string::npos);
+    hc_avcol_set(0);
+    CHECK(hc_cfg().vid_avcol == 0 && stub_avcol_applied == 0 && g_disk.find(",1,") == std::string::npos);
+    hc_av_set(1);
     char why[64] = "";
     stub_pic_ok = true;
     CHECK(hc_picture_set(2, why, sizeof(why)) && stub_pic_last == 2);
@@ -325,19 +360,20 @@ static void start_sequence()
     g_nested = false;
     // the menu, a core: stage, the check, swap, the last steps, the pause, the last key check, jump
     SeqRun r = run_seq(false, true, false, HC_START_MENU);
-    CHECK_S(r.calls, "lap start|core_stage trusted|progress 0 50|lap bundle ready|progress 0 100|lap start|core_swap cb|lap core loaded|progress 2 100|progress 3 0|progress 4 0|settle|pause 200|abort_key|before_jump core|core_jump");
+    CHECK_S(r.calls, "lap start|core_stage trusted|progress 0 50|lap bundle ready|progress 0 100|lap start|core_swap cb|lap core loaded|progress 2 100|progress 3 0|progress 4 0|settle|pause 200|abort_key|av_core|before_jump core|core_jump");
     CHECK(r.jumped && r.staged && !hc_start_running());
+    CHECK(stub_av_core_calls == 1);                                   // T259 D33: the A/V standard goes back to the core's raster before the jump
     // ... a direct start: the held keys are the check, the swap reports nothing, no pause
     r = run_seq(false, true, false, HC_START_DIRECT);
-    CHECK_S(r.calls, "lap start|core_stage skip trusted|progress 0 50|progress 0 0|lap bundle ready|lap start|core_swap nocb|lap core loaded|before_jump core|core_jump");
+    CHECK_S(r.calls, "lap start|core_stage skip trusted|progress 0 50|progress 0 0|lap bundle ready|lap start|core_swap nocb|lap core loaded|av_core|before_jump core|core_jump");
     CHECK(r.jumped);
     // a firmware (a .cfw, a large .cor): the menu: stage, the last steps, the key check, the lock, jump; the direct start: stage, the check, the lock, jump
     r = run_seq(true, false, false, HC_START_MENU);
-    CHECK_S(r.calls, "lap start|legacy_stage direct|progress 0 50|lap firmware ready|progress 2 100|progress 3 0|progress 4 0|settle|pause 200|abort_key|lock_flash|before_jump full|legacy_jump");
+    CHECK_S(r.calls, "lap start|legacy_stage direct|progress 0 50|lap firmware ready|progress 2 100|progress 3 0|progress 4 0|settle|pause 200|abort_key|lock_flash|av_core|before_jump full|legacy_jump");
     r = run_seq(true, false, true, HC_START_MENU);
     CHECK(has(r.calls, "legacy_stage verify|") && !has(r.calls, "legacy_stage verify direct"));      // a firmware started once is checked
     r = run_seq(true, false, false, HC_START_DIRECT);
-    CHECK_S(r.calls, "lap start|legacy_stage direct|progress 0 50|progress 0 0|lap firmware ready|lock_flash|before_jump full|legacy_jump");
+    CHECK_S(r.calls, "lap start|legacy_stage direct|progress 0 50|progress 0 0|lap firmware ready|lock_flash|av_core|before_jump full|legacy_jump");
 
     // D13: the lock for a firmware, never for a partial core (menu and direct)
     for (int mode = 0; mode < 2; mode++) {

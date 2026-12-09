@@ -25,6 +25,7 @@ module nanomig ( input wire ce28,
    // video
    output	 hs, // horizontal sync
    output	 vs, // vertical sync
+   output	 cs, // composite sync (TRX T259 P6: minimig's _csync, for the A/V port)
    output [7:0]	 r,              // T136 (A1200 copy, nanomig.diff): Lisa's 8 bits per channel, not the top 4
    output [7:0]	 g,
    output [7:0]	 b,
@@ -1504,8 +1505,8 @@ minimig minimig
 
 	//I/O
 	.cd32pad2_en  (cd32pad2_en      ), // T225
-	._joy1        (~JOY0            ), // joystick 1 [fire4,fire3,fire2,fire,up,down,left,right] (default mouse port)
-	._joy2        (~JOY1            ), // joystick 2 [fire4,fire3,fire2,fire,up,down,left,right] (default joystick port)
+	._joy1        (~JOY0            ), // joystick 1 [fire4,fire3,fire2,fire,up,down,left,right] (the Amiga's port 2 here: userio's joy_swap is 0, #125)
+	._joy2        (~JOY1            ), // joystick 2 [fire4,fire3,fire2,fire,up,down,left,right] (the Amiga's port 1, the mouse port, here: joy_swap is 0)
 	._joy3        (~JOY2            ), // joystick 3 [fire4,fire3,fire2,fire,up,down,left,right]
 	._joy4        (~JOY3            ), // joystick 4 [fire4,fire3,fire2,fire,up,down,left,right]
 	.joya1        (JOYA0            ),
@@ -1523,7 +1524,7 @@ minimig minimig
 	//video
 	._hsync       (hs_in            ), // horizontal sync
 	._vsync       (vs_in            ), // vertical sync
-	._csync       (                 ), // composite sync
+	._csync       (cs               ), // composite sync
 	.field1       (field1_w         ),
 	.lace         (lace_w           ),
 	.red          (red              ), // red

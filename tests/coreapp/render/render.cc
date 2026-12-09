@@ -1,6 +1,7 @@
 // Renders the core application's menu natively (the real ui.cc, MenuCtl and LVGL, the board stubbed) to PNG,
 // upscaled 2x like the pixel layer's scale 2. The same picture a core shows on the board, without one.
 //   tests/coreapp/render/run.sh <outdir>
+#include "bootcfg.h"
 #include "overlay_probe.h"
 #include "hostos.h"
 #include "appdlg.h"
@@ -11,6 +12,7 @@
 #include "src/display/lv_display_private.h"      // inv_areas: the area a key asked LVGL to redraw
 #include "trx_lv_port.h"
 #include "view_bounds.h"
+#include "model_grid.h"
 #include "trxcanvas.h"
 #include "ui.h"
 #include "menuctl.h"
@@ -21,11 +23,8 @@
 #include "fakes.h"
 #include "trxview.h"
 #include "keyboard.h"
-#include "trx64u_menu.h"
-#include "portdiag.h"
+#include "record_menu.h"
 #include "ops_glue.h"
-#include "diagtest.h"
-#include "diag_engine.h"
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -34,24 +33,62 @@
 #include <vector>
 #include <zlib.h>
 
-extern const CoreDesc atari800_desc;
-extern const CoreDesc vc20_desc;
-extern const CoreDesc nes_desc;
-extern const CoreDesc c64_desc;
-extern const CoreDesc c128_desc;
-extern const CoreDesc vc20_desc;
-extern const CoreDesc amiga1200_desc;
-extern const CoreDesc amiga_desc;
-extern const CoreDesc ddt_mandel_desc;
-extern const CoreDesc ddt_novic_desc;
+// T239 D17: a core's render build (render/run.sh RENDER_CORE=<id>) takes its cases from its own folder: RENDER_CORE_FILE is cores/<id>/app/tests/render.h, included
+// three times: RENDER_PART 1 here (its headers, its driver table first), 2 at the floors (its floors, the rows it adds to the shared walks), 3 before main() (its cases and
+// the calls of main(): RENDER_CORE_FIRST, RENDER_CORE_CANVAS, RENDER_CORE_LATE)
+#ifdef RENDER_CORE_FILE
+#define RENDER_PART 1
+#include RENDER_CORE_FILE
+#undef RENDER_PART
+#endif
 #include "picture.h"
 #include "volume.h"
 #include "videomode.h"
 #include "menubuild.h"
 #include "screens.h"
 #include "cores.h"
-#include "diag_examples.h"
 #include "table.cc"                                           // T187: the board's own core table (every core), not a short copy of it
+#include "own_cores.h"                                        // T213.3 (T239.5 D13): the cores with an app of their own (tests/coreapp/srclist.sh), not in that table
+// T239.5 D13, T239 D17: every core with an app of its own is a render build of its own (tests/coreapp/render/run.sh: RENDER_OWN_APP, RENDER_APP_<CORE>, its library and its
+// driver table; own_cores.h names that core alone, its descriptor with it). The shared bench (no RENDER_OWN_APP) walks the made-up core of the shared units alone
+// (tests/coreapp/test_core.h; T239.3 D61: the board's table is empty)
+#ifndef RENDER_OWN_APP
+#include "test_core.h"
+#endif
+#ifndef RENDER_APP_NAME
+#define RENDER_APP_NAME "shared"
+#endif
+// every core of this build, as one list for the walks below: a core's own build walks that core alone (its image's table is CORE_ONLY), the shared bench the made-up core
+static const CoreDesc *const *every_core()
+{
+    static const CoreDesc *t[64];
+    if (!t[0]) {
+        int n = 0;
+#ifdef RENDER_OWN_APP
+        for (const CoreDesc *const *pc = own_cores; *pc && n < 63; pc++) { t[n++] = *pc; }
+#else
+        t[n++] = &testcore::desc;
+#endif
+        t[n] = 0;
+    }
+    return t;
+}
+static int n_every(bool hotkeys_only)                         // how many cores the walks visit (hotkeys_only: those with a hotkey map)
+{
+    int n = 0;
+    for (const CoreDesc *const *pc = every_core(); *pc; pc++) { n += !hotkeys_only || (*pc)->hotkeys; }
+    return n;
+}
+// the floors of the walks are what each build's walk gives (measured on the Mac with tests/coreapp/render/run.sh: the S1, UX, chrome and hotkey learn lines of each build);
+// a core's own build has its floors in its folder (render.h, RENDER_PART 2), the shared bench's are here
+struct Floors { int s1lists, s1states, s1two, s1marked, s1legends, uxhot, uxcmp, uxvals, ucn_strip, ucn_leg, ucn_rail, ucn_pages, ucn_hk, ucn_pcnames, hkl_cores; };
+#ifdef RENDER_CORE_FILE
+#define RENDER_PART 2
+#include RENDER_CORE_FILE
+#undef RENDER_PART
+#else
+static const Floors FLOOR = { 15, 291, 0, 39, 39, 0, 5, 18, 18, 21, 105, 0, 0, 0, 0 };   // the shared bench: the made-up core (T239 D17, measured 2026-11-27)
+#endif
 
 #include "menu_rig.h"                                         // T236: the native layer, PNG, CHECK, Built and Rig, shared with tools/menusim
 // T209 (UX review): no two texts of a page lie on each other (a title that wrapped into the line below, a value over a label). Returns the number of pairs.
@@ -221,272 +258,45 @@ static void select_row(Rig &c, int row)
     ui_menu_render(*c.m); lv_timer_handler();
 }
 
-static void areas_core(void)
+// The row of the browser that is the file `name`, -1 when there is none.
+static int find_file_row(Rig &c, const char *name)
 {
-    trx_skin_set(TRX_SKIN_PANEL);
-    CoreDesc *atari_b = board_desc(&atari800_desc);
-    Rig c(atari_b, "/usb0/cores/atari800.cfg");
-    c.fs.put_size("/usb0/roms/atari800/atarixl.rom", 16384);
-    c.fs.put_size("/usb0/roms/atari800/basic.rom", 8192);
-    for (int i = 0; i < 60; i++) {
-        char pn[64];
-        snprintf(pn, sizeof(pn), "/usb0/zgame%02d.atr", i);        // the Library opens on a medium: the files are on the stick
-        c.fs.put_text(pn, "x");
+    for (int i = 0; i < c.m->rows(); i++) {
+        char l[120], r[120]; bool a;
+        c.m->row(i, l, sizeof(l), r, sizeof(r), &a);
+        if (!strcmp(l, name)) return i;
     }
-    c.fs.put_text("/usb0/sub/inner.atr", "x");
-    for (int i = 0; i < 40; i++) {
-        char pn[64];
-        snprintf(pn, sizeof(pn), "/usb0/sub2/f%02d.atr", i);
-        c.fs.put_text(pn, "x");
-    }
-    c.c.started = true;
-    c.c.program_loaded = true;
-    ui_open(atari_b);
-
-    const TrxTheme &t = trx_theme();
-    const uint32_t SCREEN = 960 * 540;
-    const uint32_t PANE = (960 - 148) * (540 - 36 - 28 - 38);        // the content pane under a tab strip
-    const uint32_t RW = (960 - 148) - 2 * t.space_lg;                // a row's width
-    // The selection of a row is a 3 px bar and a hairline around it; a selection move redraws the old and the new one and the value's colour
-    const uint32_t MARK1 = 2 * RW + 4 * 20 + 2000, MARK2 = 2 * RW + 4 * 34 + 2000;
-    // ONE frame buffer: the sync copy of two buffers in DIRECT mode costs as much again as the render, on the board
-    {
-        lv_display_t *d = lv_display_get_default();
-        printf("AREA frame buffers: %d\n", d && d->buf_2 ? 2 : 1);
-        CHECK(d && d->buf_1 && !d->buf_2);
-    }
-    // menu open as run.cc does it: the layer resumes (the screen is invalidated), the message is cleared, the menu opens and renders once
-    uint32_t fr0 = trx_shell_frames();
-    lv_obj_invalidate(lv_screen_active());
-    ui_message_clear();
-    ui_menu_visible(true);
-    c.m->open();
-    ui_menu_render(*c.m);
-    uint32_t px = inv_pixels();
-    g_last_areas = inv_areas_n();
-    uint32_t open_frames = trx_shell_frames() - fr0;
-    lv_timer_handler();
-    printf("AREA menu open built %u frame(s)\n", (unsigned)open_frames);
-    CHECK(open_frames == 1);                                         // one frame built, one pass
-    area_case("menu open (one full screen)", px, SCREEN, &c);
-    CHECK(big_empty_boxes(lv_screen_active()) == 0);                // Home: no empty picture box in the session panel
-    // Home: the status rows; a selection move
-    area_case("Home: selection move", key_px(c, KEY_DOWN), 2 * (2 * 250 + 4 * 30 + 2000), &c);
-    // an area key: the frame stands except the rail's two items and the tab strip; the pane is the new content
-    uint32_t px_f3 = key_px(c, KEY_F3);
-    CHECK(g_key_frames == 0 && g_key_partials == 1);                 // not a frame again: the rail's two items and the strip
-    area_case("F3 library (first key of an area)", px_f3, PANE + 40000, &c);
-    c.m->relist();
-    ui_menu_render(*c.m); lv_timer_handler();
-    area_case("Library: selection move", key_px(c, KEY_DOWN), 2 * MARK1, &c);
-    for (int i = 0; i < 25; i++) key_px(c, KEY_DOWN);
-    area_case("Library: scroll one row", key_px(c, KEY_DOWN), 60000, &c);
-    // the top bar's media chip changes when a stick mounts (relist): the bar alone, not the screen
-    {
-        c.host.media_gen++;
-        uint32_t f0 = trx_shell_frames();
-        ui_menu_render(*c.m);
-        CHECK(trx_shell_frames() == f0);                            // the top bar only
-        uint32_t pxm = inv_pixels();
-        g_last_areas = inv_areas_n();
-        lv_timer_handler();
-        area_case("relist (media chip, top bar)", pxm, 960 * 36 + PANE / 2, &c);
-    }
-    area_case("F5 machine", key_px(c, KEY_F5), PANE + 45000, &c);              // 396,219 px measured 2026-10-29 (the budget was PANE + 40000 before the button keycaps and the new settings rows)
-    area_case("tab 2 settings", key_px(c, '2'), PANE + 15000, &c);
-    area_case("Settings: selection move", key_px(c, KEY_DOWN), 2 * MARK2, &c);
-    area_case("Settings: value change (first of a session)", key_px(c, KEY_RIGHT), 30000, &c);
-    area_case("Settings: value change again", key_px(c, KEY_LEFT), 30000, &c);
-    area_case("tab 1 machine", key_px(c, '1'), PANE + 15000, &c);
-    area_case("F7 actions", key_px(c, KEY_F7), SCREEN, &c);                    // T212 D12: APP has no tab strip, so the pane's height changes and the whole screen is built (518,400 px measured 2026-11-12)
-    area_case("F8 system", key_px(c, KEY_F8), SCREEN, &c);                     // T212 D12: back from the strip-less APP area: the pane changes height again
-    area_case("F1 home", key_px(c, KEY_F1), PANE + 40000, &c);
-    // the browser: into a folder and back
-    c.m->key(KEY_F3);
-    ui_menu_render(*c.m); lv_timer_handler();
-    c.m->relist();
-    ui_menu_render(*c.m); lv_timer_handler();
-    {
-        int usb = find_dir_row(c, "usb0");                          // the media level: the stick is a row
-        CHECK(usb >= 0);
-        select_row(c, usb);
-        c.m->key(KEY_RETURN);
-        ui_menu_render(*c.m); lv_timer_handler();
-        c.m->relist();
-        ui_menu_render(*c.m); lv_timer_handler();
-    }
-    {
-        int dir = find_dir_row(c, "sub");
-        printf("AREA library: folder row %d of %d\n", dir, c.m->rows());
-        CHECK(dir >= 0);
-        select_row(c, dir);
-    }
-    area_case("Library: RETURN on a folder", key_px(c, KEY_RETURN), PANE + 10000, &c);       // 362,326 px measured 2026-11-12 (T209: the crumb, the count and the side panel change with the folder)
-    printf("AREA library title after RETURN: %s (%d rows)\n", c.m->title(), c.m->rows());
-    area_case("Library: LEFT (parent folder)", key_px(c, KEY_LEFT), PANE + 10000, &c);      // 360,739 px measured 2026-11-12
-    // a folder with as many rows as the window holds: the same pane, the rows are written again (title and labels), not built
-    {
-        int dir = find_dir_row(c, "sub2");
-        CHECK(dir >= 0);
-        select_row(c, dir);
-        area_case("Library: RETURN on a full folder", key_px(c, KEY_RETURN), 120000, &c);
-        area_case("Library: LEFT from a full folder", key_px(c, KEY_LEFT), 120000, &c);
-    }
+    return -1;
 }
 
-// T235: the Picture value of a resolution at 50 Hz on a PAL machine (the list is Auto and every row of the table, the machine's rate first within a resolution)
-static int pic_value50(int hdmi) { static const int v[VID_HDMI_COUNT] = { 1, 3, 5, 7, 8, 9 }; return v[hdmi]; }
+static RecordMenu *g_cut;                                           // the record core of main()
 
-// T107 5.9, the A1200 (the core with picture modes of its own): the Settings page as the monitor gets it in 1080p, in 720p, and after the mode was
-// changed from the menu itself (720p -> 1080p with the menu up). The video service hands the layer's place to the port; the bench puts the canvas there.
-static void a1200_menu(const char *out)
+
+// T259 D12: the Picture value of a resolution on a screen that names every mode (the list is the two defaults, then the six resolutions in the order of VID_HDMI_*)
+static int pic_value50(int hdmi) { return PIC_DEFAULT_ROWS + hdmi; }
+
+#ifndef RENDER_OWN_APP
+// The rows themselves, on the made-up core (T239 D17: the checks of a core's Settings case that need no core of their own; the case is that core's build's): the value on the middle of its
+// label's line, the reset ring of a reset-time item (the core's tab of F5, as the board's chain builds it) and the ring as a child of the row
+static void row_rules(void)
 {
-    char p[512];
-    static CoreDesc a12;                                               // the descriptor as the board runs it: the core's own items plus the application's whole chain (T187)
-    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };           // T164: a host whose gateware answers, a screen that names every row
-    a12 = *board_desc(&amiga1200_desc, &env);
-    Rig r(&a12, "/usb0/cores/amiga1200.cfg");
+    static CoreDesc td;
+    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
+    td = *board_desc(&testcore::desc, &env);
+    Rig r(&td, "/usb0/cores/test.cfg");
     r.c.started = true;
     r.c.program_loaded = true;
-    ui_open(&a12);
-    picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
-    r.vid->init();
+    ui_open(&td);
     r.m->open();
     r.m->key(KEY_F5);
     r.m->key('1');
     ui_menu_render(*r.m);
     lv_timer_handler();
-    struct { const char *name; int value; int fw, fh; } steps[] = {
-        { "1080", pic_value50(VID_HDMI_1080P), 1920, 1080 },
-        { "720", pic_value50(VID_HDMI_720P), 1280, 720 },
-        { "after-switch-1080", pic_value50(VID_HDMI_1080P), 1920, 1080 },
-        { "800x600", pic_value50(VID_HDMI_800x600), 800, 600 },
-    };
-    for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
-        if (i > 0) {
-            picture_apply(&r.c, steps[i].value);               // from the menu's Picture item: the layer is the menu's, the picture is off
-        }
-        CHECK(!r.px.place.empty());
-        PxRec::Pl g = r.px.place.empty() ? PxRec::Pl{ 0, 0, 960, 540 } : r.px.place.back();
-        TrxCanvas want = trx_canvas_for(steps[i].fw, steps[i].fh);        // D10a: 960 x 540 at a whole factor, or the mode's own size below 960 wide
-        CHECK(g.w == want.w * want.factor && g.h == want.h * want.factor);   // a whole factor of the canvas, nothing stretched
-        CHECK(trx_canvas_w() == want.w && trx_canvas_h() == want.h);
-        CHECK(g.x == (steps[i].fw > g.w ? (steps[i].fw - g.w) / 2 : 0));       // centred horizontally ...
-        CHECK(g.y == (steps[i].fh > g.h ? (steps[i].fh - g.h) / 2 : 0));       // ... and vertically
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        CHECK(view_bounds(steps[i].name, want.w, want.h) == 0);             // nothing of the page lies outside the canvas
-        snprintf(p, sizeof(p), "%s/a1200-settings-%s.png", out, steps[i].name);
-        png_out(p, steps[i].fw, steps[i].fh, g.x, g.y, g.w, g.h);
-    }
-    {   // T209: the Home page at 480p (canvas 720 x 480) and at the full canvas: the title is one line and no text lies on another
-        r.m->key(KEY_F1);
-        for (int k = 0; k < 2; k++) {
-            TrxCanvas c480 = trx_canvas_for(720, 480);
-            if (k == 0) {
-                trx_canvas_set(c480.w, c480.h);
-                trx_shell_forget();
-            }
-            ui_menu_render(*r.m);
-            lv_timer_handler();
-            CHECK(txt_overlaps(k == 0 ? "a1200 home 480p" : "a1200 home") == 0);
-            {   // T212 (the drive rows and the machine line lengthen Home): the last row of Home stands inside the panel that holds it, at 480p and at the full canvas
-                char l[120], v[120]; bool ap;
-                int nr = r.m->rows();
-                r.m->row(nr - 1, l, sizeof(l), v, sizeof(v), &ap);
-                lv_obj_t *lb = find_label(lv_screen_active(), l);
-                CHECK(lb != 0);
-                if (lb) {
-                    lv_area_t ra, pa;
-                    lv_obj_t *row = lv_obj_get_parent(lb), *panel = lv_obj_get_parent(row);
-                    lv_obj_get_coords(row, &ra);
-                    lv_obj_get_coords(panel, &pa);
-                    printf("HOME %s: %d rows, last row \"%s\" y %d..%d, panel y %d..%d\n", k == 0 ? "480p" : "full", nr, l, (int)ra.y1, (int)ra.y2, (int)pa.y1, (int)pa.y2);
-                    CHECK(ra.y2 <= pa.y2);
-                }
-            }
-            if (k == 0) {
-                TrxCanvas full = trx_canvas_for(1920, 1080);
-                trx_canvas_set(full.w, full.h);
-                trx_shell_forget();
-            }
-        }
-        r.m->key(KEY_F5);                                    // back to the page the next cases expect
-        r.m->key('1');
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-    }
-    // T190: the Amiga's Mouse sensitivity / Mouse acceleration rows (group "input") on the Settings page, each selected in turn at 1080p: the selected row
-    // is inside the view (R1) and nothing lies outside the canvas.
-    {
-        Rig m(&a12, "/usb0/cores/amiga1200.cfg");
-        m.c.started = true;
-        m.c.program_loaded = true;
-        ui_open(&a12);
-        picture_start(&m.c, VID_SYS_PAL50, VID_HDMI_1080P);
-        m.vid->init();
-        m.m->open();
-        m.m->key(KEY_F5);
-        m.m->key('4');                                       // the core, Video, Audio, Input: the Amiga's mouse rows are the fourth tab here
-        int found = 0;
-        for (int i = 0; i < m.m->rows(); i++) {
-            char l[120], v[120]; bool ap;
-            m.m->row(i, l, sizeof(l), v, sizeof(v), &ap);
-            if (strncmp(l, "Mouse ", 6)) continue;
-            found++;
-            select_row(m, i);
-            CHECK(m.m->selected() == i);
-            TrxCanvas want = trx_canvas_for(1920, 1080);
-            CHECK(view_bounds("a1200 mouse row", want.w, want.h) == 0);
-            PxRec::Pl g = m.px.place.empty() ? PxRec::Pl{ 0, 0, 960, 540 } : m.px.place.back();
-            snprintf(p, sizeof(p), "%s/a1200-settings-mouse%d.png", out, found);
-            png_out(p, 1920, 1080, g.x, g.y, g.w, g.h);
-        }
-        CHECK(found == 2);
-    }
-    // T164 WP16: the Picture page of a core that is not the A1200, on a screen that names one PC mode (a monitor): the list is Auto and every row of the table (T235; the PC mode is
-    // listed at 60 Hz only, the screen names 1024 x 768), Scale and Smoothing are there for every frame-buffer core. The page as the monitor gets it in 1024 x 768.
-    {
-        static CoreDesc nes_ext;
-        PictureEnv pc = { (uint16_t)(1u << 10), 0, true, VID_SYS_PAL50 };
-        nes_ext = *board_desc(&nes_desc, &pc);
-        int pi = picture_index(&nes_ext), si = scale_index(&nes_ext), mi = smooth_index(&nes_ext);
-        CHECK(pi >= 0 && si >= 0 && mi >= 0);
-        CHECK(nes_ext.settings[pi].nvalues == 10 && !strcmp(nes_ext.settings[pi].values[pic_value50(VID_HDMI_1024x768)], "1024 x 768 (60 Hz)"));
-        Rig n(&nes_ext, "/usb0/cores/nes.cfg");
-        n.c.started = true;
-        n.c.program_loaded = true;
-        ui_open(&nes_ext);
-        picture_start(&n.c, VID_SYS_PAL50, VID_HDMI_1080P);
-        n.vid->init();
-        n.st->set(pi, pic_value50(VID_HDMI_1024x768));
-        n.st->set(si, VID_SCALE_FIT);
-        n.st->set(mi, 1);
-        n.m->open();
-        n.m->key(KEY_F5);
-        n.m->key('2');
-        ui_menu_render(*n.m);
-        lv_timer_handler();
-        bool seen_pic = false, seen_scale = false, seen_smooth = false;
-        for (int i = 0; i < n.m->rows(); i++) {
-            char l2[120], rt2[120];
-            bool a2;
-            n.m->row(i, l2, sizeof(l2), rt2, sizeof(rt2), &a2);
-            if (!strcmp(l2, "Picture")) { seen_pic = strstr(rt2, "1024 x 768") != 0; }
-            if (!strcmp(l2, "Scale")) { seen_scale = strstr(rt2, "Fit") != 0; }
-            if (!strcmp(l2, "Smoothing")) { seen_smooth = strstr(rt2, "On") != 0; }
-        }
-        CHECK(seen_pic && seen_scale && seen_smooth);
-        CHECK(!n.px.place.empty());
-        PxRec::Pl g = n.px.place.empty() ? PxRec::Pl{ 32, 114, 960, 540 } : n.px.place.back();
-        snprintf(p, sizeof(p), "%s/nes-picture-page-pc.png", out);
-        png_out(p, 1024, 768, g.x, g.y, g.w, g.h);
-    }
     // the value sits on the middle of the label's line (T209: every row is one line)
     for (int two = 0; two < 1; two++) {
         TrxRow row;
         memset(&row, 0, sizeof(row));
-        row.label = "Chip RAM"; row.value = "2M";
+        row.label = "Memory"; row.value = "2M";
         lv_obj_t *o = trx_row_at(lv_screen_active(), 0, 0, 700, row, 0);
         lv_obj_update_layout(o);
         lv_obj_t *lab = lv_obj_get_child(o, 4), *val = lv_obj_get_child(o, lv_obj_get_child_count(o) - 1);
@@ -514,11 +324,11 @@ static void a1200_menu(const char *out)
     {   // the ring is one more child of the row: a row that has it is changed in place only to a row that has it, and its position follows the label's width
         TrxRow row;
         memset(&row, 0, sizeof(row));
-        row.label = "Chip RAM"; row.value = "2M"; row.mark = true;
+        row.label = "Memory"; row.value = "2M"; row.mark = true;
         lv_obj_t *o = trx_row_at(lv_screen_active(), 0, 0, 700, row, 0);
         lv_obj_update_layout(o);
         CHECK(lv_obj_get_child_count(o) == 4 + 1 + 1 + 1);
-        row.label = "Chip RAM and a longer name"; 
+        row.label = "Memory and a longer name";
         CHECK(trx_row_retext(o, row, 700));
         lv_obj_update_layout(o);
         lv_obj_t *lab = lv_obj_get_child(o, 4), *mk = lv_obj_get_child(o, 5);
@@ -529,17 +339,25 @@ static void a1200_menu(const char *out)
         lv_timer_handler();
     }
 }
+#endif
 
-// T191: the Amiga 500 and 1200 Settings page with the row "Real-time clock (at next reset)" selected, 1080p; the picture goes to the output directory.
+#ifdef RENDER_RTC_CORE
+// T239 D17: a core with a real-time clock row names it in its own build (render.h RENDER_PART 2, RENDER_RTC_CORE); the made-up core has none, so the shared bench has no row
+static const struct { const CoreDesc *src; const char *name, *cfg; } rtc_rows[] = {
+    RENDER_RTC_CORE,
+};
+static const int n_rtc_rows = (int)(sizeof(rtc_rows) / sizeof(rtc_rows[0]));
+
+// T191: the Settings page of a core with the row "Real-time clock (at next reset)" selected, 1080p; the picture goes to the output directory.
 static void rtc_menu(const char *out)
 {
     static CoreDesc d[2];
-    const CoreDesc *src[2] = { &amiga_desc, &amiga1200_desc };
-    const char *name[2] = { "a500", "a1200" };
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < n_rtc_rows; k++) {
+        const CoreDesc *src = rtc_rows[k].src;
+        const char *name = rtc_rows[k].name;
         PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-        d[k] = *board_desc(src[k], &env);
-        char cfg[64]; snprintf(cfg, sizeof(cfg), "/usb0/cores/%s.cfg", k ? "amiga1200" : "amiga");
+        d[k] = *board_desc(src, &env);
+        char cfg[64]; snprintf(cfg, sizeof(cfg), "/usb0/cores/%s.cfg", rtc_rows[k].cfg);
         Rig r(&d[k], cfg);
         r.c.started = true;
         r.c.program_loaded = true;
@@ -564,22 +382,22 @@ static void rtc_menu(const char *out)
         lv_obj_invalidate(lv_screen_active());                 // the whole page into the picture, not only what the last call changed
         lv_timer_handler();
         PxRec::Pl g = r.px.place.empty() ? PxRec::Pl{ 0, 0, 960, 540 } : r.px.place.back();
-        CHECK(view_bounds(name[k], 960, 540) == 0);
-        char p[512]; snprintf(p, sizeof(p), "%s/%s-settings-rtc.png", out, name[k]);
+        CHECK(view_bounds(name, 960, 540) == 0);
+        char p[512]; snprintf(p, sizeof(p), "%s/%s-settings-rtc.png", out, name);
         png_out(p, 1920, 1080, g.x, g.y, g.w, g.h);
     }
 }
 
-// T234: the Frame follow row of both Amiga cores on the F5 Video page (tab 2) next to Picture, Scale and Smoothing, selected, at the default Off
+// T234: the Frame follow row of the same core on the F5 Video page (tab 2) next to Picture, Scale and Smoothing, selected, at the default Off
 static void follow_menu(const char *out)
 {
     static CoreDesc d[2];
-    const CoreDesc *src[2] = { &amiga_desc, &amiga1200_desc };
-    const char *name[2] = { "a500", "a1200" };
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < n_rtc_rows; k++) {
+        const CoreDesc *src = rtc_rows[k].src;
+        const char *name = rtc_rows[k].name;
         PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50, false, false, true };
-        d[k] = *board_desc(src[k], &env);
-        char cfg[64]; snprintf(cfg, sizeof(cfg), "/usb0/cores/%s.cfg", k ? "amiga1200" : "amiga");
+        d[k] = *board_desc(src, &env);
+        char cfg[64]; snprintf(cfg, sizeof(cfg), "/usb0/cores/%s.cfg", rtc_rows[k].cfg);
         Rig r(&d[k], cfg);
         r.c.started = true;
         r.c.program_loaded = true;
@@ -606,21 +424,26 @@ static void follow_menu(const char *out)
         lv_obj_invalidate(lv_screen_active());
         lv_timer_handler();
         PxRec::Pl g = r.px.place.empty() ? PxRec::Pl{ 0, 0, 960, 540 } : r.px.place.back();
-        CHECK(view_bounds(name[k], 960, 540) == 0);
-        char p[512]; snprintf(p, sizeof(p), "%s/%s-settings-frame-follow.png", out, name[k]);
+        CHECK(view_bounds(name, 960, 540) == 0);
+        char p[512]; snprintf(p, sizeof(p), "%s/%s-settings-frame-follow.png", out, name);
         png_out(p, 1920, 1080, g.x, g.y, g.w, g.h);
     }
 }
+#endif
 
 // T164 D10a: the menu in every mode the host offers. Each mode gets the canvas trx_canvas_for names (960 x 540 at a whole factor; the mode's own size
-// below 960 wide: 576p PAL 720 x 576, 480p NTSC 640 x 480, 800 x 600) and the compact layout; every page of the menu (areas F1-F8, tabs 1-5) is rendered
-// and every visible object must lie inside the canvas and not be cut by its parent. The pictures go to the output directory.
-static void modes_menu(const char *out)
+// below 960 wide: 576p PAL 720 x 540 (T259 D17), 480p NTSC 640 x 480, 800 x 600) and the compact layout; every page of the menu (areas F1-F8, tabs 1-5) is rendered
+// and every visible object must lie inside the canvas and not be cut by its parent. The pictures go to the output directory, named by `name`. The Library holds two files of
+// the core's type `ext`, one with a name too long for a narrow column. T239 D17: the shared bench runs it on the made-up core, a core's own build may run it on its core (render.h).
+static void modes_menu(const char *out, const CoreDesc *src, const char *name, const char *ext)
 {
-    char p[512];
-    static CoreDesc a12;
+    char p[512], cfg[128], f1[160], f2[200];
+    static CoreDesc md_desc;
     PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-    a12 = *board_desc(&amiga1200_desc, &env);
+    md_desc = *board_desc(src, &env);
+    snprintf(cfg, sizeof(cfg), "/usb0/cores/%s.cfg", src->folder);
+    snprintf(f1, sizeof(f1), "/usb0/games/arkanoid%s", ext);
+    snprintf(f2, sizeof(f2), "/usb0/games/a very long name of a disk image that does not fit a narrow column of the library%s", ext);
     struct { const char *name; int sys, hdmi, fw, fh; } modes[] = {
         { "1080p", VID_SYS_PAL50, VID_HDMI_1080P, 1920, 1080 },
         { "720p", VID_SYS_PAL50, VID_HDMI_720P, 1280, 720 },
@@ -630,12 +453,12 @@ static void modes_menu(const char *out)
     };
     static const struct { int key; const char *name; } pics[] = { { KEY_F1, "home" }, { KEY_F3, "library" }, { KEY_F5, "settings" }, { KEY_F7, "actions" } };
     for (auto &md : modes) {
-        Rig r(&a12, "/usb0/cores/amiga1200.cfg");
-        r.fs.put_text("/usb0/games/arkanoid.adf", "x");
-        r.fs.put_text("/usb0/games/a very long name of a disk image that does not fit a narrow column of the library.adf", "x");
+        Rig r(&md_desc, cfg);
+        r.fs.put_text(f1, "x");
+        r.fs.put_text(f2, "x");
         r.c.started = true;
         r.c.program_loaded = true;
-        ui_open(&a12);
+        ui_open(&md_desc);
         picture_start(&r.c, md.sys, md.hdmi);
         r.vid->init();
         TrxCanvas want = trx_canvas_for(md.fw, md.fh);
@@ -650,14 +473,14 @@ static void modes_menu(const char *out)
                 ui_menu_render(*r.m);
                 lv_timer_handler();
                 char what[64];
-                snprintf(what, sizeof(what), "%s F%d tab %d", md.name, area + 1, tab + 1);
+                snprintf(what, sizeof(what), "%s %s F%d tab %d", name, md.name, area + 1, tab + 1);
                 bad += view_bounds(what, want.w, want.h) != 0;
                 pages++;
                 if (tab == 0 || (area == 4 && tab == 1)) {
                     for (auto &pc : pics) {
                         if (pc.key == fk && (tab == 0 || pc.key == KEY_F5)) {
                             PxRec::Pl g = r.px.place.back();
-                            snprintf(p, sizeof(p), "%s/modes-%s-%s%s.png", out, md.name, pc.name, tab ? "2" : "");
+                            snprintf(p, sizeof(p), "%s/modes-%s-%s-%s%s.png", out, name, md.name, pc.name, tab ? "2" : "");
                             png_out(p, md.fw, md.fh, g.x, g.y, g.w, g.h);
                         }
                     }
@@ -673,11 +496,11 @@ static void modes_menu(const char *out)
             size_t ml = strlen(mt), wl = strlen(want_end);
             CHECK(ml > wl && !strcmp(mt + ml - wl, want_end) && strstr(mt, "1280 x 720, 50.0 Hz") && strstr(mt, "In 8 s 1920 x 1080, 50.0 Hz comes back."));
             char what[64];
-            snprintf(what, sizeof(what), "%s picture question", md.name);
+            snprintf(what, sizeof(what), "%s %s picture question", name, md.name);
             int b = view_bounds(what, want.w, want.h) != 0;
             bad += b;
             pages++;
-            snprintf(p, sizeof(p), "%s/modes-%s-picture-question.png", out, md.name);
+            snprintf(p, sizeof(p), "%s/modes-%s-%s-picture-question.png", out, name, md.name);
             PxRec::Pl g = r.px.place.back();
             png_out(p, md.fw, md.fh, g.x, g.y, g.w, g.h);
         }
@@ -692,376 +515,23 @@ static void modes_menu(const char *out)
         lv_timer_handler();
         {
             char what[64];
-            snprintf(what, sizeof(what), "%s library in a folder", md.name);
+            snprintf(what, sizeof(what), "%s %s library in a folder", name, md.name);
             int b = view_bounds(what, want.w, want.h) != 0;
             bad += b;
             pages++;
             PxRec::Pl g = r.px.place.back();
-            snprintf(p, sizeof(p), "%s/modes-%s-library-files.png", out, md.name);
+            snprintf(p, sizeof(p), "%s/modes-%s-%s-library-files.png", out, name, md.name);
             png_out(p, md.fw, md.fh, g.x, g.y, g.w, g.h);
         }
-        printf("MODES %-8s canvas %dx%d: %d pages, %d with an object outside or cut\n", md.name, want.w, want.h, pages, bad);
+        printf("MODES %s %-8s canvas %dx%d: %d pages, %d with an object outside or cut\n", name, md.name, want.w, want.h, pages, bad);
         CHECK(bad == 0);
     }
     ui_set_canvas(960, 540);
 }
 
-// T164 D10c amended (Alex 2026-11-04): the Picture row of a core says which mode "Auto" is and whose it is ("Auto (1280 x 720 from host)" with the host's stored mode,
-// "Auto (W x H from screen)" without one). The row has to fit at every mode the host offers: the value is never cut to dots (view_bounds names the text as a key).
-static void modes_picture_row(const char *out)
-{
-    char p[512];
-    static CoreDesc nes_ext;
-    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-    nes_ext = *board_desc(&nes_desc, &env);
-    int pi = picture_index(&nes_ext);
-    CHECK(pi >= 0);
-    struct { const char *name; int sys, hdmi, fw, fh; } modes[] = {
-        { "1080p", VID_SYS_PAL50, VID_HDMI_1080P, 1920, 1080 },
-        { "720p", VID_SYS_PAL50, VID_HDMI_720P, 1280, 720 },
-        { "800x600", VID_SYS_PAL50, VID_HDMI_800x600, 800, 600 },
-        { "1024x768", VID_SYS_PAL50, VID_HDMI_1024x768, 1024, 768 },
-        { "576p", VID_SYS_PAL50, VID_HDMI_480_576, 720, 576 },
-        { "480p", VID_SYS_NTSC60, VID_HDMI_480_576, 640, 480 },
-    };
-    for (auto &md : modes) {
-        for (int host = 1; host >= 0; host--) {
-            Rig r(&nes_ext, "/usb0/cores/nes.cfg");
-            if (host) {
-                r.fs.put_text("/Flash/trx/host.cfg", std::string("[Video]\nMode=") + video_hdmi_name(md.hdmi) + "\nSystem=PAL 50 Hz\n");
-            }
-            r.c.started = true;
-            r.c.program_loaded = true;
-            ui_open(&nes_ext);
-            picture_start(&r.c, md.sys, md.hdmi);
-            r.vid->init();
-            TrxCanvas want = trx_canvas_for(md.fw, md.fh);
-            CHECK(trx_canvas_w() == want.w && trx_canvas_h() == want.h);
-            r.m->open();
-            r.m->key(KEY_F5);
-            r.m->key('2');
-            ui_menu_render(*r.m);
-            lv_timer_handler();
-            char expect[64];
-            snprintf(expect, sizeof(expect), "Auto (%s from %s)", host ? video_hdmi_name(md.hdmi) : "", host ? "host" : "screen");
-            bool seen = false;
-            for (int i = 0; i < r.m->rows(); i++) {
-                char l[120], rt[120];
-                bool a;
-                r.m->row(i, l, sizeof(l), rt, sizeof(rt), &a);
-                if (strcmp(l, "Picture")) continue;
-                seen = true;
-                std::string rts = rt;                                                    // D5: the closed row ends in " >" (it opens the page of the modes)
-                CHECK(rts.size() > 2 && rts.compare(rts.size() - 2, 2, " >") == 0);
-                if (rts.size() > 2) { rts.resize(rts.size() - 2); }
-                bool ok = host ? rts == expect : (!strncmp(rts.c_str(), "Auto (", 6) && rts.size() >= 13 && !strcmp(rts.c_str() + rts.size() - 13, " from screen)"));
-                if (!ok) printf("PICROW %s %s: \"%s\", wanted \"%s\"\n", md.name, host ? "host" : "screen", rt, host ? expect : "Auto (... from screen)");
-                CHECK(ok);                                                              // the D10c check: the row says where Auto comes from
-            }
-            CHECK(seen);
-            const char *keys[2] = { nes_ext.settings[pi].values[0], 0 };
-            char what[64];
-            snprintf(what, sizeof(what), "%s picture row (%s)", md.name, host ? "host" : "screen");
-            CHECK(view_bounds(what, want.w, want.h, 0, keys) == 0);                     // and it is whole: not cut to dots, inside its row
-            if (host) {                                                                  // the second page of a pass is drawn by area (the frame holds the changed part only): one picture per mode
-                PxRec::Pl g = r.px.place.back();
-                snprintf(p, sizeof(p), "%s/modes-%s-picture-row.png", out, md.name);
-                png_out(p, md.fw, md.fh, g.x, g.y, g.w, g.h);
-            }
-        }
-    }
-    ui_set_canvas(960, 540);
-}
 
-// T168: the menu of the two DDT cores (one task, no settings, no program): the Actions page shows Reset, the pictures go to the output directory
-static void ddt_menu(const char *out)
-{
-    char p[512];
-    const struct { const CoreDesc *d; const char *name; } cores[] = { { &ddt_mandel_desc, "ddt_mandel" }, { &ddt_novic_desc, "ddt_novic" } };
-    for (const auto &k : cores) {
-        CoreDesc *kb = board_desc(k.d);
-        Rig r(kb, "/usb0/cores/ddt.cfg");
-        r.c.started = true;
-        r.c.program_loaded = true;
-        ui_open(kb);
-        r.m->open();
-        r.m->key(KEY_F1);
-        r.m->key('1');
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        char l[100], rt[100]; bool a;
-        r.m->row(0, l, 100, rt, 100, &a);
-        CHECK(!strcmp(l, "Reset"));
-        snprintf(p, sizeof(p), "%s/%s-actions.png", out, k.name);
-        png(p, 2);
-        r.m->key(KEY_F1);
-        r.m->key('1');
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        snprintf(p, sizeof(p), "%s/%s-home.png", out, k.name);
-        png(p, 2);
-    }
-}
 
-// T185 D4: the C128's four JiffyDOS file rows on the F5 Settings tab, the file selector a row opens, the refusal of a file in it, and the F3 action list of a .bin file.
-// The bench writes the pictures; whether they read well is the UX review's.
-static void c128_kit_menu(const char *out)
-{
-    char p[512];
-    CoreDesc *c128_b = board_desc(&c128_desc);
-    Rig r(c128_b, "/usb0/cores/c128.cfg");
-    std::vector<uint8_t> good(16384, 0x41), small(8192, 0x55);
-    for (int i = 0; i < 16384; i++) good[i] = (uint8_t)(i * 7 + (i >> 8) + (i >> 13));
-    memcpy(&good[4], "\x11\x11\x11\x11\x11\x11\x11\x11", 8);
-    good[0x3FFC] = 0x3D; good[0x3FFD] = 0xFF;
-    small[0x1FFC] = 0xE2; small[0x1FFD] = 0xFC;                    // a C64 KERNAL of 8 KiB: its reset vector is $FCE2
-    r.fs.put("/usb0/jiffy/c128kernal.bin", good);
-    r.fs.put("/usb0/jiffy/kernal8k.bin", small);
-    r.fs.put("/usb0/jiffy/notes.txt", std::vector<uint8_t>(10, 1));
-    r.fs.put("/usb0/games/disk.d64", std::vector<uint8_t>(174848, 0));
-    r.c.started = true;
-    r.c.program_loaded = true;
-    ui_open(c128_b);
-    OpResult res;
-    OpIn in = in_str("path", "/usb0/jiffy/c128kernal.bin");
-    CHECK(ops_call(&r.c, "c128.use_jiffy_c128", &in, 1, &res) == OPE_OK);
-    r.m->open();
-    r.m->key(KEY_F5);
-    r.m->key('1');
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-settings.png", out);
-    png(p, 2);
-    auto row_of = [&](const char *t) {
-        for (int i = 0; i < r.m->rows(); i++) { char l[200], v[100]; bool a; r.m->row(i, l, 200, v, 100, &a); if (!strcmp(l, t)) return i; }
-        return -1;
-    };
-    int row = row_of("JiffyDOS C64 ROM");
-    CHECK(row >= 0);
-    select_row(r, row);
-    ui_menu_render(*r.m); lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-settings-c64row.png", out);
-    png(p, 2);
-    r.m->key(KEY_RETURN);
-    CHECK(r.m->picking());
-    ui_menu_render(*r.m); lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-selector.png", out);
-    png(p, 2);
-    int d = find_dir_row(r, "jiffy");
-    if (d < 0 && row_of("usb0/") >= 0) { select_row(r, row_of("usb0/")); r.m->key(KEY_RETURN); d = find_dir_row(r, "jiffy"); }
-    CHECK(d >= 0);
-    select_row(r, d);
-    r.m->key(KEY_RETURN);
-    int f = row_of("kernal8k.bin");
-    CHECK(f >= 0);
-    select_row(r, f);
-    ui_menu_render(*r.m); lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-selector-folder.png", out);
-    png(p, 2);
-    r.m->key(KEY_RETURN);                                          // 8 KiB is no C64 part with BASIC but a KERNAL: taken; the C128 role refuses it below
-    ui_menu_render(*r.m); lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-selector-taken.png", out);
-    png(p, 2);
-    {
-        const TrxTheme &t = trx_theme();                           // the status is one line: it fits the pane (UX review 2026-11-07)
-        CHECK(trx_text_w(r.m->status(), t.caption) + 4 <= trx_content_w() - 2 * t.space_lg);
-    }
-    CHECK(!r.m->picking());
-    // the refusal: the C128 row, an 8 KiB file
-    select_row(r, row_of("JiffyDOS C128 ROM"));
-    r.m->key(KEY_RETURN);
-    f = row_of("kernal8k.bin");
-    if (f >= 0) {
-        select_row(r, f);
-        r.m->key(KEY_RETURN);
-    }
-    CHECK(r.m->picking() && r.m->status_bad());
-    ui_menu_render(*r.m); lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-selector-refused.png", out);
-    png(p, 2);
-    {
-        const TrxTheme &t = trx_theme();                           // the status is one line: it fits the pane (UX review 2026-11-07)
-        CHECK(trx_text_w(r.m->status(), t.caption) + 4 <= trx_content_w() - 2 * t.space_lg);
-    }
-    r.m->key(KEY_ESCAPE);
-    // F3: the action list of a .bin file
-    r.m->key(KEY_F3);
-    for (int g = 0; g < 8 && strcmp(r.m->title(), "/"); g++) r.m->key(KEY_LEFT);
-    select_row(r, row_of("usb0/")); r.m->key(KEY_RETURN);
-    select_row(r, find_dir_row(r, "jiffy")); r.m->key(KEY_RETURN);
-    select_row(r, row_of("c128kernal.bin"));
-    r.m->key(KEY_RETURN);
-    CHECK(r.m->chooser());
-    ui_menu_render(*r.m); lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/c128-kit-file-actions.png", out);
-    png(p, 2);
-}
 
-// T175: the diag core's pages - the live port rows (idle page), the browser over the tests folder, a prompt of a test and the result of a run
-static void diag_pages(const char *out, int cw, int ch, const char *tag)
-{
-    char p[512];
-    ui_set_canvas(cw, ch);                                       // 960 x 540 (shown at 2x), or the compact canvas of 576p: 720 x 576 (T164 D10a)
-    auto shot = [&](const char *name) {
-        snprintf(p, sizeof(p), "%s/diag-%s%s.png", out, name, tag);
-        if (cw == 960) { png(p, 2); } else { png_out(p, cw, ch, 0, 0, cw, ch); }
-    };
-    Rig r(&portdiag_desc, "/usb0/cores/diag/diag.cfg");
-    r.c.started = true;
-    r.c.program_loaded = true;
-    diag_install_examples(&r.fs, "/usb0/cores/diag");
-    ui_open(&portdiag_desc);
-    r.m->open();
-    r.m->key(KEY_F1);                                            // T205 D1: the port lines (media rows) are on Home
-    // idle: nothing pressed - then the fire button of port 2 and the second comparator
-    r.io.regs[PD_LIVE] = 0xFF;
-    r.io.regs[PD_LIVE + 1] = 0x03;
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    char l[100], rt[100]; bool a;
-    int p2 = -1;
-    for (int i = 0; i < r.m->rows() && p2 < 0; i++) { r.m->row(i, l, 100, rt, 100, &a); if (!strcmp(l, "Port 2")) p2 = i; }
-    CHECK(p2 >= 0);
-    r.m->row(p2, l, 100, rt, 100, &a);
-    CHECK(!strcmp(l, "Port 2") && strstr(rt, "F1"));
-    shot("idle");
-    r.io.regs[PD_LIVE] = 0xDF;                                  // port 2 up (bit 5) low
-    r.io.regs[PD_LIVE + 1] = 0x05;                              // port 2 fire (bit 9) low, comparator 0 (bit 10) high
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    r.m->row(p2, l, 100, rt, 100, &a);
-    CHECK(strstr(rt, "U0") && strstr(rt, "F0"));
-    r.m->row(p2 + 1, l, 100, rt, 100, &a);
-    CHECK(!strcmp(rt, "1  0  0  0"));
-    shot("idle-pressed");
-    // T201: the A/V page (tab 2 of the core's area): the 18 rows of the test picture's encoder, live. A page of its own, opened the way the other settings pages are
-    {
-        Rig v(&portdiag_desc, "/usb0/cores/diag/diag.cfg");
-        v.c.started = true;
-        v.c.program_loaded = true;
-        ui_open(&portdiag_desc);
-        v.m->open();
-        v.m->key(KEY_F5);
-        v.m->key('1');
-        ui_menu_render(*v.m);
-        lv_timer_handler();
-        lv_obj_invalidate(lv_screen_active());                 // the whole page into the picture, not only what the last call changed
-        ui_menu_render(*v.m);
-        lv_timer_handler();
-        CHECK(v.m->rows() == DT_AV_N);
-        v.m->row(0, l, 100, rt, 100, &a);
-        CHECK(!strcmp(l, "Standard") && strstr(rt, "PAL 50 Hz"));
-        shot("av");
-        for (int k = 0; k < DT_AV_N - 1; k++) { v.m->key(KEY_DOWN); }       // the selection on the last row (Lines 60 Hz): the page scrolls to the sync rows
-        ui_menu_render(*v.m);
-        lv_timer_handler();
-        lv_obj_invalidate(lv_screen_active());
-        ui_menu_render(*v.m);
-        lv_timer_handler();
-        shot("avsync");
-    }
-    ui_open(&portdiag_desc);
-    // the picker: the Library on the folder of the tests
-    r.m->key(KEY_F3);
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    r.m->relist();
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    {
-        static const char *path[4] = { "usb0", "cores", "diag", "tests" };       // the media level, then folder by folder, the way the Library bench goes in
-        for (int k = 0; k < 4; k++) {
-            int d = find_dir_row(r, path[k]);
-            if (d < 0) { printf("  the Library has no folder %s (%s)\n", path[k], tag); }
-            CHECK(d >= 0);
-            select_row(r, d);
-            r.m->key(KEY_RETURN);
-            ui_menu_render(*r.m);
-            lv_timer_handler();
-            r.m->relist();
-            ui_menu_render(*r.m);
-            lv_timer_handler();
-        }
-    }
-    r.m->row(0, l, 100, rt, 100, &a);
-    {                                                            // the picture shows the tests folder: the example files are listed by name, the folder is the tests one
-        bool seen[5] = { false, false, false, false, false };
-        static const char *want[5] = { "cd32.toml", "joystick.toml", "paddle.toml", "pins.toml", "stick2.toml" };
-        for (int i = 0; i < r.m->rows(); i++) {
-            char l2[100], rt2[100], sub2[100];
-            bool a2;
-            r.m->row(i, l2, 100, rt2, 100, &a2, sub2, 100);
-            for (int k = 0; k < 5; k++) { seen[k] |= !strncasecmp(l2, want[k], strlen(want[k])); }
-        }
-        for (int k = 0; k < 5; k++) {
-            if (!seen[k]) { printf("  the picker (%s) does not list %s\n", tag, want[k]); }
-            CHECK(seen[k]);
-        }
-        CHECK(r.m->rows() >= 5);
-        CHECK(strstr(r.m->title(), "tests") != 0);
-    }
-    shot("picker");
-    // a prompt and a result: the real runner against the engine model; the dialogs on the real card
-    {
-        static HostOs dos;
-        AppDlg dlg(&dos, &r.fs);
-        Engine eng;
-        FakeFs fs;
-        diag_install_examples(&fs, "/SD/cores/diag");
-        struct Cap : DiagUi {
-            Engine *e; char pt[100], px[400], rt[100], rx[400]; int seen = 0;
-            int prompt(const char *t, const char *x, int idx, int total, int) override
-            {
-                if (idx == 3) { portdiag_prompt_text(t, x, idx, total, pt, sizeof(pt), px, sizeof(px)); }
-                e->forced_low = idx == 2 ? 0x200 : 0;           // button 1: pin 6
-                e->cmp_now = idx == 3 ? 4 : 0;                  // button 2: comparator 2
-                return DUI_CONTINUE;
-            }
-            void progress(const char *) override { }
-            void show(const char *t, const char *x) override { snprintf(rt, sizeof(rt), "%s", t); snprintf(rx, sizeof(rx), "%s", x); seen++; }
-        } cap;
-        cap.e = &eng;
-        DiagEnv env;
-        memset(&env, 0, sizeof(env));
-        env.io = &eng; env.fs = &fs; env.ui = &cap;
-        env.now_ms = [] { static uint32_t t; return t += 1; };
-        env.delay_ms = [](uint32_t) { };
-        env.stamp = [](char o[16]) { strcpy(o, "20261102-143015"); return true; };
-        env.core_version = "0.1.0";
-        env.folder = "/SD/cores/diag";
-        DiagOutcome oc;
-        CHECK(diag_run_file(&env, "/SD/cores/diag/tests/stick2.toml", &oc) == 0);
-        CHECK(cap.seen == 1 && strstr(cap.rx, "passed"));
-        char qt[96], qx[400];
-        portdiag_question_text("A/V output walk", "Does the picture stand still (no rolling, no jumping)?", 3, 36, qt, sizeof(qt), qx, sizeof(qx));
-        char ct[96], cx[400];                                  // T201 v2: the colour question is a choice
-        portdiag_question_text("A/V output walk", "Which colour is the bar right of the white one?", 3, 36, ct, sizeof(ct), cx, sizeof(cx));
-        snprintf(cx, sizeof(cx), "%s", "Which colour is the bar right of the white one?");
-        static const char *const cch[] = { "yellow", "blue", "other" };
-        int picked = -9;
-        for (int which = 0; which < 4; which++) {
-            std::thread worker([&] {
-                if (which == 3) { picked = dlg.choose_timed(ct, cx, cch, 3, 30); return; }
-                if (which == 0) { dlg.buttons_timed(cap.pt, cap.px, SVC_BUTTON_YES | SVC_BUTTON_NO, 30); }      // stick2's prompts carry timeout_s = 30
-                else if (which == 2) { dlg.buttons_timed(qt, qx, SVC_BUTTON_YES | SVC_BUTTON_NO, 30); }          // T201: a question of avout.toml (timeout_s = 30)
-                else { dlg.message(cap.rt, cap.rx); }
-            });
-            for (int i = 0; i < 3000 && !dlg.open(); i++) { dlg.service(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
-            CHECK(dlg.open());
-            CHECK(dlg.view().remaining_s == (which == 0 ? 30 : which == 2 ? 30 : which == 3 ? 30 : 0));
-            ui_dialog_render(dlg);
-            lv_timer_handler();
-            shot(which == 0 ? "prompt" : which == 2 ? "avquestion" : which == 3 ? "avchoice" : "result");
-            if (which == 3) { dlg.take_key(KEY_DOWN); }       // blue
-            dlg.take_key(which == 0 || which == 2 ? 'y' : KEY_RETURN);
-            worker.join();
-            dlg.service();
-            ui_dialog_render(dlg);
-            lv_timer_handler();
-        }
-        CHECK(picked == 1);
-    }
-}
 
 
 // ---- T187 S1: the list rules (review T1, T2, T6, T7) ----------------------------------------------------------------------------------
@@ -1137,7 +607,7 @@ static void s1_state(const char *core, const char *cv, int area, int tab, Rig &r
 static void list_rules(const char *out)
 {
     static const struct { const char *name; int fw, fh; } cvs[] = { { "480p", 640, 480 }, { "720p", 1280, 720 }, { "1080p", 1920, 1080 } };
-    for (const CoreDesc *const *pc = core_table; *pc; pc++) {
+    for (const CoreDesc *const *pc = every_core(); *pc; pc++) {
         const CoreDesc *src = *pc;
         PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
         CoreDesc *d = board_desc(src, &env);
@@ -1198,20 +668,19 @@ static void list_rules(const char *out)
     ui_set_canvas(960, 540);
     printf("S1 list rules: %d cores, %d lists, %d selection states, %d rows with a second line, %d marked rows, %d legends, %d failed\n",
            s1cores, s1lists, s1states, s1two, s1marked, s1legends, s1fails);
-    CHECK(s1cores >= 18 && s1lists >= 18 && s1states > 500);
-    CHECK(s1two > 0);                                                       // the control needs two-line rows to see: the files' paths
-    CHECK(s1legends > 0 && s1marked > 0);
+    CHECK(s1cores == n_every(false) && s1lists >= FLOOR.s1lists && s1states >= FLOOR.s1states);   // every core of this build (every_core)
+    CHECK(s1two >= FLOOR.s1two);                                            // the control needs two-line rows to see: the files' paths
+    CHECK(s1legends >= FLOOR.s1legends && s1marked >= FLOOR.s1marked);
 }
 
 // ---- T187 D2, S3, S4, P4b: the page, the places, the focus of F8, the value's line -----------------------------------------------------------
 // Per core, with the board's whole chain: (D2) a core with a hotkey map lists ONE row "Hotkeys >" in F5 / Input and none of the seven items; RETURN opens the
 // page with the modifier and the six keys, ESC comes back to the same tab with the same selection and first row. (S3) every generic row (the routing
-// table's) is in the same area and the same group (the heading above it, else the tab's name; a page entry "Input > Hotkeys") as in the C64 (the merged
-// record). (S4) F8 takes its first focus on a row that is neither a heading nor "Reset to host defaults", which is its last row. (P4b) after a value
+// table's) is in the area and the group its route names (the heading above it, else the tab's name; a page entry "Input > Hotkeys"). (S4) F8 takes its first focus on a row that is neither a heading nor "Reset to host defaults", which is its last row. (P4b) after a value
 // changes in place, the value's middle is the label's middle.
 static const int FKEYS[8] = { KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8 };   // the key codes are not consecutive (keyboard.h)
 struct UxLoc { std::string label; int area; std::string group; std::string tab; };   // area: the number of its function key (F5 = 5)
-static int uxstor, uxdev, uxfails, uxcores, uxhot, uxcmp, uxskip, uxf8, uxvals;
+static int uxstor, uxfails, uxcores, uxhot, uxcmp, uxf8, uxvals;
 #define UXCHECK(c, ...) do { int f0_ = fails; CHECK(c); if (fails > f0_) { uxfails += fails - f0_; printf("  UX context: " __VA_ARGS__); printf("\n"); } } while (0)
 
 static void ux_rowtext(Rig &r, int i, std::string *l, std::string *v, bool *act)
@@ -1222,7 +691,7 @@ static void ux_rowtext(Rig &r, int i, std::string *l, std::string *v, bool *act)
 }
 
 // The rows of the Hotkeys page by the names the page gives them (T187 gate 1: no "Hotkey:" prefix on a page that is called Hotkeys)
-// T216 D11: a dialog task of a settings tab shows ">" like a page row; the pad-mapping tasks are the ones of that kind ("Map buttons, pad N", "Map port 2 buttons")
+// T216 D11: a dialog task of a settings tab shows ">" like a page row; the pad-mapping tasks are the ones of that kind ("Map buttons, pad N", "Map buttons, port 2")
 static bool is_map_task(const std::string &l) { return !strncmp(l.c_str(), "Map ", 4); }
 
 static bool hk_page_label(const std::string &l)
@@ -1325,18 +794,7 @@ static void ux_rules(void)
 {
     ui_set_canvas(960, 540);
     PictureEnv env0 = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-    std::vector<UxLoc> ref;
-    {
-        CoreDesc *rd = (CoreDesc *)trx64u::desc();                      // the C64's menu is its record, laid over the application's own items as the board builds it (trx64u_menu.h): no chain over it
-        Rig rr(rd, "/flash/trx64u/ux_ref.cfg", trx64u::merge());
-        rr.c.started = true; rr.c.program_loaded = true;
-        ui_open(&c64_desc);
-        int a = 0, b = 0, c = 0, d = 0;
-        ux_collect("trx64u", rr, &ref, &a, &b, &c, &d);
-        printf("UX reference (C64): %zu rows placed\n", ref.size());
-        CHECK(ref.size() > 20);
-    }
-    for (const CoreDesc *const *pc = core_table; *pc; pc++) {
+    for (const CoreDesc *const *pc = every_core(); *pc; pc++) {
         const CoreDesc *src = *pc;
         CoreDesc *d = board_desc(src, &env0);
         char cfg[128];
@@ -1374,35 +832,28 @@ static void ux_rules(void)
         for (int i = 0; i < d->nsettings; i++) {
             if (!menu_route_of(d->settings[i])) { continue; }
             std::string lab = d->settings[i].label ? d->settings[i].label : d->settings[i].key;
-            const UxLoc *a = 0, *b = 0;
+            const UxLoc *a = 0;
             for (const UxLoc &u : loc) { if (u.label == lab) { a = &u; break; } }
-            for (const UxLoc &u : ref) { if (u.label == lab) { b = &u; break; } }
             if (!a && !has_swap && lab == "Swap joystick ports") {
                 continue;                                      // T228 R20: hidden on purpose where the core has no setting to swap
             }
             UXCHECK(a != 0, "%s: the generic row \"%s\" is on no page", src->cor_name, lab.c_str());
             if (!a) { continue; }
             if (lab == "Persist medium mounts" || lab == "Enter home on startup" || lab == "Home directory" || lab == "Menu opens at") {
-                // T212 D1/D6: the storage and menu rows are the app's: F7 (APP), under the headings Storage / Menu, never the machine's F5; the C64's record has them there too (T228 D10).
+                // T212 D1/D6: the storage and menu rows are the app's: F7 (APP), under the headings Storage / Menu, never the machine's F5.
                 uxstor++;
                 const MenuGroupRoute *sr = menu_route_of(d->settings[i]);
                 const UxLoc *sa = 0;
                 for (const UxLoc &u : loc) { if (u.label == lab && u.area == 7) { sa = &u; break; } }
-                if (b && (b->area != 7 || b->group != sr->heading)) { uxdev++; }
                 UXCHECK(sa != 0 && sa->group == sr->heading, "%s: \"%s\" is in F%d group \"%s\", T212 wants F7 group \"%s\"", src->cor_name, lab.c_str(), a->area, a->group.c_str(), sr->heading);
                 for (const UxLoc &u : loc) { UXCHECK(!(u.label == lab && u.area == 5), "%s: \"%s\" is still in F5 group \"%s\"", src->cor_name, lab.c_str(), u.group.c_str()); }
                 continue;
             }
-            // the route names the area and the tab of the row; every core lists the route's rows in F5 (the route's area), under the same tab name, the C64's record
-            // included (T228: its Video and Audio tabs are in F5 like the other cores'); the page's rows are in "<tab> > <page>"
+            // the route names the area and the tab of the row; every core lists the route's rows in F5 (the route's area), under the same tab name; the page's rows are in "<tab> > <page>"
             const MenuGroupRoute *rt = menu_route_of(d->settings[i]);
             int fk = atoi(rt->area + 1);
             // T212 D12: a page of the app's area F7 is reached from the section "Settings" (the strip is hidden, the title stays): "Settings > <page>"
             std::string want = rt->page ? std::string("Settings > ") + rt->label : std::string(rt->heading);
-            bool in_ref = false;
-            for (const UxLoc &u : ref) { if (u.area == fk && u.tab == rt->heading) { in_ref = true; break; } }
-            // the machine's groups (F5: Video, Audio) have the C64's tab as their yardstick (a tab of that title); the app's F7 is the generic app's own area
-            if (fk == 5) { UXCHECK(in_ref, "the C64 has no F%d tab \"%s\"", fk, rt->heading); }
             for (const UxLoc &u : loc) { if (u.label == lab && u.area == fk) { a = &u; break; } }   // a label that also stands on Home (Reset) is looked up in the route's own area
             uxcmp++;
             UXCHECK(a->area == fk && a->group == want, "%s: \"%s\" is in F%d group \"%s\", the place is F%d \"%s\"", src->cor_name, lab.c_str(), a->area, a->group.c_str(), fk, want.c_str());
@@ -1448,9 +899,9 @@ static void ux_rules(void)
             }
         }
     }
-    printf("UX rules: %d cores, %d with a hotkey map, %d generic rows compared with the C64 (%d not in the C64), %d storage rows in F5 (%d where the C64 record differs), %d F8 focuses, %d value changes, %d failed\n",
-           uxcores, uxhot, uxcmp, uxskip, uxstor, uxdev, uxf8, uxvals, uxfails);
-    CHECK(uxcores >= 18 && uxhot >= 1 && uxcmp > 60 && uxf8 == uxcores && uxvals > 20);
+    printf("UX rules: %d cores, %d with a hotkey map, %d generic rows compared with their route, %d storage rows in F7, %d F8 focuses, %d value changes, %d failed\n",
+           uxcores, uxhot, uxcmp, uxstor, uxf8, uxvals, uxfails);
+    CHECK(uxcores == n_every(false) && uxhot >= FLOOR.uxhot && uxcmp >= FLOOR.uxcmp && uxf8 == uxcores && uxvals >= FLOOR.uxvals);
 }
 
 // ---- T187 UX gate 1 (R2, R3, R5, R6): the chrome and the lists at every canvas ---------------------------------------------------------------
@@ -1545,22 +996,20 @@ static void ux_chrome(void)
     for (const auto &cv : cvs) {
         TrxCanvas want = trx_canvas_for(cv.fw, cv.fh);
         std::vector<const CoreDesc *> all;
-        for (const CoreDesc *const *pc = core_table; *pc; pc++) { all.push_back(*pc); }
-        all.push_back(0);                                          // the C64: its menu is the record the firmware loads
+        for (const CoreDesc *const *pc = every_core(); *pc; pc++) { all.push_back(*pc); }
         {
             for (const CoreDesc *one : all) {
-                bool c64 = one == 0;
-                const CoreDesc *src = c64 ? trx64u::desc() : one;
-                CoreDesc *d = c64 ? (CoreDesc *)src : board_desc(src, &env);
-                const char *core = c64 ? "c64" : src->cor_name;
+                const CoreDesc *src = one;
+                CoreDesc *d = board_desc(src, &env);
+                const char *core = src->cor_name;
                 ui_set_canvas(want.w, want.h);
                 char cfg[128];
                 snprintf(cfg, sizeof(cfg), "/usb0/cores/uxc_%s.cfg", core);
-                Rig r(d, cfg, c64 ? trx64u::merge() : 0);
+                Rig r(d, cfg);
                 r.c.started = true; r.c.program_loaded = true;
-                ui_open(c64 ? &c64_desc : d);
+                ui_open(d);
                 ucn_cores++;
-                g_pc_core = !c64 && src->hotkeys && src->hotkeys->pc_keys;
+                g_pc_core = src->hotkeys && src->hotkeys->pc_keys;
                 bool seen[8][10] = {};
                 for (int ak = 0; ak < 8; ak++) {
                     for (int tk = 0; tk <= 9; tk++) {
@@ -1583,7 +1032,7 @@ static void ux_chrome(void)
                             r.m->key(FKEYS[ak]); if (tk) { r.m->key('0' + tk); }
                             select_row(r, i);
                             r.m->key(KEY_RETURN);
-                            {                                      // T216 D11: a task row shows ">" too (zxnext "F3: 50 / 60 Hz", a key task in F5 since T212 D8): RETURN opens a dialog or runs the task with a toast, no page, the area legend stays
+                            {                                      // T216 D11: a task row shows ">" too (a core's "F3: 50 / 60 Hz", a key task in F5 since T212 D8): RETURN opens a dialog or runs the task with a toast, no page, the area legend stays
                                 char dtx[200];
                                 if (r.m->status()[0] && !r.m->mapping() && !strcmp(r.m->dialog(dtx, sizeof(dtx)), "none")) { continue; }     // a task ran and said so (a toast), no page
                                 if (r.m->mapping() || strcmp(r.m->dialog(dtx, sizeof(dtx)), "none") != 0) {
@@ -1602,10 +1051,10 @@ static void ux_chrome(void)
         }
     }
     ui_set_canvas(960, 540);
-    printf("UX chrome: %d cores x 3 canvases, %d tab strips (%d skipped, DC12), %d legends, %d rail items, %d lists, %d pages, %d page rows, %d key names of non-C64 cores, %d failed\n", ucn_cores / 3, ucn_strip, ucn_strip_skip, ucn_leg, ucn_rail, ucn_lists, ucn_pages, ucn_hk, ucn_pcnames, uxfails);
-    // T228 R1, R5b, R6-R9: trx64u's walk has 16 views per canvas instead of 22 (12 tabs instead of 19 - no F2, no F4, F5 6 tabs, F7 and F8 one each -
-    // and 4 pages instead of 3: Picture, SID sockets, Hotkeys, Network settings): 18 legends fewer, 498 in all, so the floor is 480 (was 500)
-    CHECK(ucn_cores >= 3 * 18 && ucn_leg > 480 && ucn_rail > 1000 && ucn_pages >= 3 * 3 && ucn_strip > 300 && ucn_hk > 30 && ucn_pcnames > 30);
+    printf("UX chrome: %d cores x 3 canvases, %d tab strips (%d skipped, DC12), %d legends, %d rail items, %d lists, %d pages, %d page rows, %d key names of cores with a PC keyboard, %d failed\n", ucn_cores / 3, ucn_strip, ucn_strip_skip, ucn_leg, ucn_rail, ucn_lists, ucn_pages, ucn_hk, ucn_pcnames, uxfails);
+    // The floors are what the walk of this build gives (FLOOR); every core of the build is walked at 3 canvases.
+    CHECK(ucn_cores == 3 * n_every(false) && ucn_leg >= FLOOR.ucn_leg && ucn_rail >= FLOOR.ucn_rail && ucn_pages >= FLOOR.ucn_pages && ucn_strip >= FLOOR.ucn_strip && ucn_hk >= FLOOR.ucn_hk
+          && ucn_pcnames >= FLOOR.ucn_pcnames);
 }
 
 // ---- T187 UX gate 1 (R6): the WiFi row of F8 in the states the person can be in --------------------------------------------------------------
@@ -1624,9 +1073,10 @@ static void wf_reg(OpRegistry &r)
     r.add_state("wifi.onoff", wf_onoff);
     r.add_state("wifi.line", wf_line);
 }
-static int wfn;
-static void ux_wifi(const char *out)
+// T239 D17: the shared bench runs it on the made-up core, a core's own build may run it on its core (render.h); `name` names the pictures
+static void ux_wifi(const char *out, const CoreDesc *src, const char *name)
 {
+    int wfn = 0, uf0 = uxfails;
     static const struct { const char *name; int fw, fh; } cvs[] = { { "1080p", 1920, 1080 }, { "480p", 640, 480 } };
     static const struct { const char *tag; int mode; const char *val, *sub; } vars[] = {
         { "on", 1, "On", "Connected, TRX-Net, 192.168.1.20" },
@@ -1640,8 +1090,8 @@ static void ux_wifi(const char *out)
         for (const auto &vr : vars) {
             ui_set_canvas(want.w, want.h);
             static CoreDesc wd;
-            wd = *board_desc(&amiga1200_desc, &env);
-            g_wf_orig = &amiga1200_desc;
+            wd = *board_desc(src, &env);
+            g_wf_orig = src;
             g_wf_mode = vr.mode;
             if (vr.mode) { wd.register_ops = wf_reg; }
             Rig r(&wd, "/usb0/cores/uxw.cfg");
@@ -1660,17 +1110,17 @@ static void ux_wifi(const char *out)
             }
             (void)l; (void)a;
             wfn++;
-            UXCHECK(row >= 0, "a1200 %s %s: no WiFi row in F8", cv.name, vr.tag);
-            UXCHECK(v == vr.val && !strcmp(sub, vr.sub), "a1200 %s WiFi %s: row \"%s\" / line \"%s\", want \"%s\" / \"%s\"", cv.name, vr.tag, v.c_str(), sub, vr.val, vr.sub);
+            UXCHECK(row >= 0, "%s %s %s: no WiFi row in F8", name, cv.name, vr.tag);
+            UXCHECK(v == vr.val && !strcmp(sub, vr.sub), "%s %s WiFi %s: row \"%s\" / line \"%s\", want \"%s\" / \"%s\"", name, cv.name, vr.tag, v.c_str(), sub, vr.val, vr.sub);
             char fn[512];
-            snprintf(fn, sizeof(fn), "%s/ux-a1200-F8-wifi-%s-%s.png", out, vr.tag, cv.name);
+            snprintf(fn, sizeof(fn), "%s/ux-%s-F8-wifi-%s-%s.png", out, name, vr.tag, cv.name);
             lv_obj_invalidate(lv_screen_active());
             lv_timer_handler();
             if (want.w == 960) { png(fn, 2); } else { png_out(fn, want.w, want.h, 0, 0, want.w, want.h); }
         }
     }
     ui_set_canvas(960, 540);
-    printf("UX WiFi row: %d variants, %d failed\n", wfn, uxfails);
+    printf("UX WiFi row (%s): %d variants, %d failed\n", name, wfn, uxfails - uf0);
     CHECK(wfn == 8);
 }
 
@@ -1679,18 +1129,22 @@ static void ux_wifi(const char *out)
 // learned line. Found by name through the menu tree (the modifier row is the page's first), not by area and tab number. At 1080p and 480p; the status line must lie
 // below the last drawn row and inside the pane, the legend fits the canvas, nothing is cut. Pictures for three cores of three families.
 static int hkl_cores, hkl_states;
+// the cores whose learned keys are pictured (T239 D17: a core's own build names its own, render.h RENDER_PART 2; the shared bench pictures none)
+#ifndef HKL_PIC
+#define HKL_PIC(s) false
+#endif
 static void hotkey_learn(const char *out)
 {
     static const struct { const char *name; int fw, fh; } cvs[] = { { "1080p", 1920, 1080 }, { "480p", 640, 480 } };
     PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
     for (const auto &cv : cvs) {
         TrxCanvas want = trx_canvas_for(cv.fw, cv.fh);
-        for (const CoreDesc *const *pc = core_table; *pc; pc++) {
+        for (const CoreDesc *const *pc = every_core(); *pc; pc++) {
             const CoreDesc *src = *pc;
             if (!src->hotkeys) { continue; }
             CoreDesc *d = board_desc(src, &env);
             const char *core = src->cor_name;
-            bool pic = src == &vc20_desc || src == &c128_desc || src == &atari800_desc || strstr(core, "1200");   // VIC-20, C128, Atari 800, A1200: three families
+            bool pic = HKL_PIC(src);
             char fn[96];
             snprintf(fn, sizeof(fn), "%s", core);
             for (char *q = fn; *q; q++) { if (!isalnum((unsigned char)*q)) { *q = '_'; } }
@@ -1715,7 +1169,7 @@ static void hotkey_learn(const char *out)
             for (int i = 0; i < r.m->rows(); i++) {
                 std::string l, v; bool a;
                 ux_rowtext(r, i, &l, &v, &a);
-                if (l == "Hotkeys") { select_row(r, i); break; }
+                if (l == "Hotkeys" && a && !v.empty()) { select_row(r, i); break; }   // an entry that has a value; a section heading of the same name has none (T280: the TI-99/4A tab starts with it; T282)
             }
             r.m->key(KEY_RETURN);
             CHECK(r.m->rows() >= 3 && std::string(r.m->title()) != "Input");
@@ -1782,9 +1236,10 @@ static void hotkey_learn(const char *out)
     }
     ui_set_canvas(960, 540);
     printf("hotkey learn: %d cores x 2 canvases, %d states\n", hkl_cores / 2, hkl_states);
-    CHECK(hkl_cores >= 2 * 3);
+    CHECK(hkl_cores == 2 * n_every(true) && hkl_cores >= FLOOR.hkl_cores);
 }
 
+#ifdef RENDER_UX_JOBS                                     // T239 D17: the rows are a core's own build's (render.h RENDER_PART 2); the shared bench has none
 static void ux_shots(const char *out)
 {
     static const struct { const char *name; int fw, fh; } cvs[] = { { "1080p", 1920, 1080 }, { "480p", 640, 480 } };
@@ -1810,30 +1265,21 @@ static void ux_shots(const char *out)
         }
         ui_menu_render(*r.m); lv_timer_handler();
     };
-    struct Job { const CoreDesc *src; bool c64; const char *core; St st[8]; int n; };   // T205: F5 is the core's one settings area (tabs: the core, Video, Audio, Input)
+    struct Job { const CoreDesc *src; const char *core; St st[8]; int n; };   // T205: F5 is the core's one settings area (tabs: the core, Video, Audio, Input)
     static const Job jobs[] = {
-        { &amiga1200_desc, false, "a1200", { { "F5-core-top", KEY_F5, 0, 0 }, { "F5-core-end", KEY_F5, 0, 1 }, { "F5-video", KEY_F5, "Video", 0 }, { "F5-audio", KEY_F5, "Audio", 0 },
-                                             { "F5-input", KEY_F5, "Input", 0 }, { "hotkeys", KEY_F5, "Input", 2 }, { "F1-home", KEY_F1, 0, 0 }, { "F8-system", KEY_F8, 0, 0 } }, 8 },
-        { &vc20_desc, false, "vc20", { { "F1-home", KEY_F1, 0, 0 }, { "F5-core-top", KEY_F5, 0, 0 }, { "F5-core-end", KEY_F5, 0, 1 }, { "F5-video", KEY_F5, "Video", 0 },
-                                       { "F5-audio", KEY_F5, "Audio", 0 }, { "F5-input", KEY_F5, "Input", 0 }, { "F8-system", KEY_F8, 0, 0 } }, 7 },
-        { &c128_desc, false, "c128", { { "F1-home", KEY_F1, 0, 0 }, { "F5-core-end", KEY_F5, 0, 1 }, { "F5-video", KEY_F5, "Video", 0 }, { "F5-audio", KEY_F5, "Audio", 0 },
-                                       { "F5-input", KEY_F5, "Input", 0 }, { "F8-system", KEY_F8, 0, 0 } }, 6 },
-        { &atari800_desc, false, "atari", { { "F5-core-top", KEY_F5, 0, 0 } }, 1 },
-        { &apple2_desc, false, "apple2", { { "F8-system", KEY_F8, 0, 0 } }, 1 },
-        { 0, true, "c64", { { "F5-c64", KEY_F5, "C64", 0 } }, 1 },               // T228 R9: the Machine and Drive A settings are sections of the tab C64
+        RENDER_UX_JOBS
     };
     for (const auto &cv : cvs) {
         TrxCanvas want = trx_canvas_for(cv.fw, cv.fh);
         for (const Job &j : jobs) {
             ui_set_canvas(want.w, want.h);
             PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-            const CoreDesc *src = j.c64 ? trx64u::desc() : j.src;
-            CoreDesc *d = j.c64 ? (CoreDesc *)src : board_desc(src, &env);
+            CoreDesc *d = board_desc(j.src, &env);
             char cfg[128];
             snprintf(cfg, sizeof(cfg), "/usb0/cores/uxs_%s.cfg", j.core);
-            Rig r(d, cfg, j.c64 ? trx64u::merge() : 0);
+            Rig r(d, cfg);
             r.c.started = true; r.c.program_loaded = true;
-            ui_open(j.c64 ? &c64_desc : d);
+            ui_open(d);
             for (int k = 0; k < j.n; k++) {
                 go(r, j.st[k]);
                 char fn[512];
@@ -1846,11 +1292,15 @@ static void ux_shots(const char *out)
     }
     ui_set_canvas(960, 540);
 }
+#endif
 
-// ---- T228 area shots (the click dummy's pictures, Restart 2026-11-17): every area and every tab of the TRX64U menu (its record, the board's
-// chain: menu_build, descrec_apply, contrib_merge - trx64u::desc()) and of the A1200 (board_desc) as the reference, at 1080p (the 960 x 540 canvas, 2x) and 480p:
+// ---- T228 area shots (the click dummy's pictures, Restart 2026-11-17): every area and every tab of a core (board_desc, the board's chain), at 1080p (the 960 x 540 canvas, 2x) and 480p:
 // the top of each list and every further window when it is longer than its window (the last one "end"), the Library inside a folder with a file selected, and the pages the concept names (the drive list, Hotkeys, FTP
 // hosts), R5's SID pages and R6's Network settings and Streams. Files mock-<core>-<area>-<tab>-<state>-<canvas>.png and mock-MANIFEST.json in `out`; a MOCK line per picture and a ROW line per row of each list.
+// T239 D17: the jobs (the core, the files of its library, the pages it opens, the file to select) are a core's own build's (render.h), which calls mock_shots.
+struct MockFile { const char *path; size_t n; };
+struct MockPage { const char *area; const char *tab; const char *row; bool prefix; const char *slug; };
+struct MockJob { const char *core; const CoreDesc *src; MockFile files[8]; int nfiles; MockPage pages[8]; int npages; const char *pick; };
 struct MockShot { std::string file, core, area, area_label, tab_label, state, canvas; int tab_index; };
 static std::vector<MockShot> g_mock;
 static int mock_overlaps, mock_bounds;
@@ -1970,36 +1420,23 @@ static int mock_find_row(Rig &r, const char *label, bool prefix)
     return -1;
 }
 
-static void mock_shots(const char *out)
+static void mock_shots(const char *out, const MockJob *jobs, int njobs)
 {
     static const struct { const char *name; int fw, fh; } cvs[] = { { "1080p", 1920, 1080 }, { "480p", 640, 480 } };
-    struct File { const char *path; size_t n; };
-    struct Page { const char *area; const char *tab; const char *row; bool prefix; const char *slug; };
-    struct Job { const char *core; bool c64; const CoreDesc *src; File files[8]; int nfiles; Page pages[8]; int npages; const char *pick; };
-    static const Job jobs[] = {
-        { "trx64u", true, 0,                                                                   // T228 R6: F8 is the one System tab (id "expert"), its Network rows open three pages
-          { { "/usb0/games/Katakis.d64", 174848 }, { "/usb0/games/Elite.g64", 333744 }, { "/usb0/games/Turrican.crt", 65616 }, { "/usb0/games/Giana_Sisters.t64", 30000 },
-            { "/usb0/games/demo.prg", 2049 }, { "/usb0/games/session.c64re", 70000 }, { "/usb0/games/collection.zip", 40000 } }, 7,
-          { { "F1", "home", "Drive A", true, "drive-a" }, { "F5", "audio", "SID sockets", false, "sid-sockets" }, { "F5", "audio", "Emulated SIDs", false, "emulated-sids" },
-            { "F7", "settings", "Hotkeys", false, "hotkeys" }, { "F8", "expert", "Network settings", false, "network-settings" }, { "F8", "expert", "Streams", false, "streams" },
-            { "F8", "expert", "FTP hosts", false, "ftp-hosts" } }, 7, "Katakis" },
-        { "a1200", false, &amiga1200_desc,
-          { { "/usb0/games/Turrican_II.adf", 901120 }, { "/usb0/games/Lotus_III.adf", 901120 }, { "/usb0/games/Workbench.hdf", 1048576 }, { "/usb0/games/notes.txt", 100 } }, 4,
-          { { "F1", "home", "DF0", true, "df0" }, { "F7", "settings", "Hotkeys", false, "hotkeys" } }, 2, "Turrican" },
-    };
     for (const auto &cv : cvs) {
         TrxCanvas want = trx_canvas_for(cv.fw, cv.fh);
-        for (const Job &j : jobs) {
+        for (int ji = 0; ji < njobs; ji++) {
+            const MockJob &j = jobs[ji];
             ui_set_canvas(want.w, want.h);
             PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-            CoreDesc *d = j.c64 ? (CoreDesc *)trx64u::desc() : board_desc(j.src, &env);
+            CoreDesc *d = board_desc(j.src, &env);
             char cfg[128];
             snprintf(cfg, sizeof(cfg), "/usb0/cores/mock_%s_%s.cfg", j.core, cv.name);
-            Rig r(d, cfg, j.c64 ? trx64u::merge() : 0);
+            Rig r(d, cfg);
             for (int f = 0; f < j.nfiles; f++) { r.fs.put_size(j.files[f].path, j.files[f].n); }
             r.c.started = true;
             r.c.program_loaded = true;
-            ui_open(j.c64 ? &c64_desc : d);
+            ui_open(d);
             const MenuTree &tr = r.m->tree();
             bool seen[MENU_AREAS_MAX][MENU_TABS_MAX] = {};
             for (int ak = 0; ak < 8; ak++) {
@@ -2048,7 +1485,7 @@ static void mock_shots(const char *out)
                         if (!strcmp(cv.name, "1080p")) { std::string t2 = std::string(tag) + "/folder"; mock_rows(r, t2.c_str()); }
                     }
                     for (int pi = 0; pi < j.npages; pi++) {
-                        const Page &pg = j.pages[pi];
+                        const MockPage &pg = j.pages[pi];
                         if (strcmp(pg.area, fk) || !tr.a[a].tabs[b].id || strcmp(pg.tab, tr.a[a].tabs[b].id) || !back_to_tab()) {
                             continue;
                         }
@@ -2095,38 +1532,6 @@ static void mock_shots(const char *out)
 }
 
 
-// ---- T205 ux-review finding 1: a 31-character file name on a Home media row (DF0) at 480p and 1080p: the value is cut in the middle, the slot label stays whole ------------
-static void ux_longname()
-{
-    static const struct { const char *name; int fw, fh; } cvs[] = { { "1080p", 1920, 1080 }, { "480p", 640, 480 } };
-    static const char *LONG = "/usb0/games/Turrican_II_The_Final_Fight_disk1.adf";           // the file's name is 31 characters
-    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
-    for (const auto &cv : cvs) {
-        TrxCanvas want = trx_canvas_for(cv.fw, cv.fh);
-        ui_set_canvas(want.w, want.h);
-        CoreDesc *d = board_desc(&amiga1200_desc, &env);
-        Rig r(d, "/usb0/cores/uxl.cfg");
-        std::vector<uint8_t> img(901120, 0);
-        r.fs.put(LONG, img);
-        r.c.started = true; r.c.program_loaded = true;
-        ui_open(d);
-        OpIn in[2] = { in_str("path", LONG), in_int("slot", 0) };
-        OpResult res;
-        CHECK(ops_call(&r.c, "window.mount", in, 2, &res) == 0);
-        r.m->open(); ui_menu_forget_rows();
-        r.m->key(KEY_F1);
-        ui_menu_render(*r.m); lv_timer_handler();
-        int found = 0;
-        for (int i = 0; i < r.m->rows(); i++) {
-            char l[200], v[200], sub[200] = ""; bool a;
-            r.m->row(i, l, sizeof(l), v, sizeof(v), &a, sub, sizeof(sub));
-            if (!strcmp(l, "DF0")) { found = 1; UXCHECK(strstr(v, "Turrican_II_The_Final_Fight_disk1.adf") != 0, "long name: row DF0 holds \"%s\"", v); }
-        }
-        UXCHECK(found, "long name %s: no DF0 row on Home", cv.name);
-    }
-    ui_set_canvas(960, 540);
-}
-
 // ---- T187 D5 fixtures: the Picture page on a screen that names 6, 4, 1 modes, none (no EDID) and a corrupt EDID -------------------------------------------------------
 // The same table as the host bench (tests/hostapp/render/render.cc, pmfix). A PAL machine: the 50 Hz family and the PC rows. The EDID goes through the functions the board runs
 // (video_modes_offered, edid_parse); the page is reached by the person's keys (F5 Video, the Picture row, RETURN).
@@ -2161,12 +1566,12 @@ static void pm_make_edid(uint8_t *e, int *len, const uint8_t *vics, int nv, unsi
         *len = 256;
     }
 }
-// T235: the page lists Auto and the 9 rows of the mode table (kPmRows, the machine's rate first within a resolution), whatever the screen names; the rows it names carry "*".
-// The mark is the app's own reading of the fixture's EDID (video_modes_offered, tested on its own terms in tests/coreapp/test_edid.cc); `nat` the native row, `info` the foot line.
-struct PmFx { const char *name; uint8_t vics[3]; int nv; unsigned pc; bool bad, none; unsigned nat; int autohdmi; const char *info; };
-static const int kPmRows[9] = { 0, 6, 1, 7, 2, 8, 9, 10, 11 };            // table rows of the list on a PAL machine, in the order of the Picture values 1..9
-static const char *pm_row_name(int row) { int h = row % 6; return h == VID_HDMI_480_576 ? (row >= 6 ? "480p" : "576p") : video_hdmi_name(h); }
-static int pm_row_hdmi(int row) { return row % 6; }
+// T259 D12, T235 D4: the page lists "Default from Host", "Default from EDID" and the resolutions the screen names (no rate in the choice), each resolution once; the rate of a row is the table row of the machine's
+// family when the screen names it (a PC mode has only a 60 Hz row). `host_h` / `edid_h`: the resolution the two defaults ask for (the mode the host handed over; the screen's native one, else its best);
+// `nat` the native row, `info` the foot line. The names and the rates are the app's own reading of the fixture's EDID (video_modes_offered, tested on its own terms in tests/coreapp/test_edid.cc).
+#define PM_RATE " The rate follows the System Mode: PAL 50 Hz."
+#define PM_RATE_ONLY "The rate follows the System Mode: PAL 50 Hz."      // the rows that keep their own rate follow it, named from the rows (T259 D12)
+struct PmFx { const char *name; uint8_t vics[3]; int nv; unsigned pc; bool bad, none; unsigned nat; int autohdmi; int edid_h; const char *info; };
 static unsigned pm_row_dhz(int row)
 {
     const EdidRow *er = edid_row(row);
@@ -2175,7 +1580,7 @@ static unsigned pm_row_dhz(int row)
 }
 static void pm_page_case(const char *out, const CoreDesc *src, const char *core, const PmFx &f)
 {
-    // the canvas is the mode's: picture_start puts it up as the board does (576p 720 x 576, 720p 1280 x 720, 1080p 1920 x 1080)
+    // the frame is the mode's: picture_start puts it up as the board does (576p 720 x 576, 720p 1280 x 720, 1080p 1920 x 1080); the canvas in it is trx_canvas_for's
     int fw = f.autohdmi == VID_HDMI_480_576 ? 720 : f.autohdmi == VID_HDMI_720P ? 1280 : 1920, fh = f.autohdmi == VID_HDMI_480_576 ? 576 : f.autohdmi == VID_HDMI_720P ? 720 : 1080;
     const char *shell = f.autohdmi == VID_HDMI_480_576 ? "576p" : f.autohdmi == VID_HDMI_720P ? "720p" : "1080p";
     char p[512], what[160];
@@ -2210,48 +1615,61 @@ static void pm_page_case(const char *out, const CoreDesc *src, const char *core,
     r.m->key(KEY_RETURN);
     ui_menu_render(*r.m); lv_timer_handler();
     CHECK(std::string(r.m->title()) == "Picture" && r.m->selected() == 0);
-    CHECK(r.m->rows() == 10);                                           // Auto and the 9 rows of the table
-    CHECK(!strcmp(r.m->status(), f.info));                               // 6: the foot line says what the mark means (or that the screen named nothing)
+    uint16_t pmask = env.mask;                                           // what the app lists: a mask that names nothing is the television rows
+    int lst[VID_HDMI_COUNT];
+    int nl = video_modes_hdmi_list(pmask, VID_SYS_PAL50, lst);
+    if (nl == 0) { pmask = EDID_LIST_NONE; nl = video_modes_hdmi_list(pmask, VID_SYS_PAL50, lst); }
+    const int nrows = PIC_DEFAULT_ROWS + nl;
+    CHECK(r.m->rows() == nrows);                                        // the two defaults and the resolutions
+    CHECK(!strcmp(r.m->status(), f.info));                               // 6: the foot line says that the rate follows the System Mode and which rows keep their own rate
     char leg[120];
     r.m->footer_legend(leg, sizeof(leg));
     CHECK(strstr(leg, "RETURN  USE THIS MODE") && strstr(leg, "BROWSE"));  // the key bar
     CHECK(!r.m->toast_text()[0]);                                       // R2: no chip over the question that is not there yet
     int nnow = 0;
-    uint16_t pmask = env.mask;                                           // what the app lists: a mask that names nothing is the television rows, none named
-    bool pnone = env.no_edid;
-    { int tmp[VID_HDMI_COUNT]; if (video_modes_hdmi_list(pmask, VID_SYS_PAL50, tmp) == 0) { pmask = EDID_LIST_NONE; pnone = true; } }
-    int autorow = 0;
-    if (!video_modes_resolve(pmask, VID_SYS_PAL50, f.autohdmi, &autorow)) { autorow = f.autohdmi; }
-    for (int i = 0; i < r.m->rows() && i <= 9; i++) {                   // 1: Auto + the 9 rows in order; the rate of the row's own clock; "*" when the screen names it; native from the EDID; Auto is the choice: one "now" (T187 D9), on Auto's row
+    for (int i = 0; i < r.m->rows() && i < nrows; i++) {                // 1: the defaults, then the resolutions in order; the rate of the row's own clock; native from the EDID; Default from Host is the choice: one "now" (T187 D9)
         std::string l, v; bool a;
         ux_rowtext(r, i, &l, &v, &a);
-        int row = i == 0 ? autorow : kPmRows[i - 1];
-        if (i == 0) { CHECK(l.compare(0, 4, "Auto") == 0); } else { CHECK(l == pm_row_name(row)); }
+        int hdmi = i == 0 ? f.autohdmi : i == 1 ? f.edid_h : lst[i - PIC_DEFAULT_ROWS];
+        int row = 0;
+        if (!video_modes_resolve(i < PIC_DEFAULT_ROWS ? (uint16_t)EDID_ROW_MASK : pmask, VID_SYS_PAL50, hdmi, &row)) { row = hdmi; }
+        const char *pn = hdmi == VID_HDMI_480_576 ? "576p" : video_hdmi_name(hdmi);              // T259 D12: PAL 50 Hz: the one row is 576p
+        if (i == 0) { CHECK(l == std::string("Default from Host (") + pn + ")"); }
+        else if (i == 1) { CHECK(l == std::string("Default from EDID (") + pn + ")"); }
+        else { CHECK(l == pn); }
         unsigned dh = pm_row_dhz(row);
-        bool nat = (f.nat >> row) & 1, now = i == 0, named = i > 0 && !pnone && ((pmask >> row) & 1);
+        bool nat = (f.nat >> row) & 1, now = i == 0;
         char ex[64];
-        snprintf(ex, sizeof(ex), "%s%s%s%s%s%s%u.%u Hz", now ? "now" : "", now && nat ? " " : "", nat ? "native" : "", (now || nat) && named ? " " : "", named ? "*" : "", (now || nat || named) ? "   " : "", dh / 10, dh % 10);
+        snprintf(ex, sizeof(ex), "%s%s%s%s%u.%u Hz", now ? "now" : "", now && nat ? " " : "", nat ? "native" : "", (now || nat) ? "   " : "", dh / 10, dh % 10);
         UXCHECK(v == ex, "%s: row %d says \"%s\", expected \"%s\"", what, i, v.c_str(), ex);
         nnow += v.find("now") != std::string::npos;
     }
-    CHECK(nnow == 1 && r.m->selected() == 0);                           // D9: one mark, on the chosen row (Auto); the cursor opened on it
-    for (int i = 0; i <= 9; i++) {                                      // 2, 3: every cursor position: the page lies inside the canvas, nothing is cut
+    CHECK(nnow == 1 && r.m->selected() == 0);                           // D9: one mark, on the chosen row (Default from Host); the cursor opened on it
+    for (int i = 0; i < nrows; i++) {                                   // 2, 3: every cursor position: the page lies inside the canvas, nothing is cut
         select_row(r, i);
         char w2[200];
         snprintf(w2, sizeof(w2), "%s cursor %d", what, i);
         CHECK(view_bounds(w2, want.w, want.h) == 0);
     }
     select_row(r, 0);
-    for (int i = 0; i <= 9; i++) { r.m->key(KEY_DOWN); }                // 4: browsing applies nothing
-    for (int i = 0; i <= 9; i++) { r.m->key(KEY_UP); }
+    for (int i = 0; i < nrows; i++) { r.m->key(KEY_DOWN); }             // 4: browsing applies nothing
+    for (int i = 0; i < nrows; i++) { r.m->key(KEY_UP); }
     CHECK(g_pm_applies == 0 && !picture_confirm_pending() && r.st->value(picture_index(d)) == 0);
     ui_menu_render(*r.m); lv_timer_handler();
     lv_obj_invalidate(lv_screen_active()); lv_timer_handler();
     snprintf(p, sizeof(p), "%s/pm-%s-%s-%s.png", out, core, f.name, shell);
     { PxRec::Pl g = r.px.place.empty() ? PxRec::Pl{ 32, 114, 960, 540 } : r.px.place.back(); png_out(p, fw, fh, g.x, g.y, g.w, g.h); }
-    int trow = -1;                                                      // the first row that is not the mode in force (the screen may not name it: it is tried all the same, T235)
-    for (int i = 0; i < 9; i++) { if (kPmRows[i] != autorow) { trow = i + 1; break; } }
-    CHECK(trow > 0);
+    int autorow = 0;                                                    // the row Default from Host runs: the mode the host handed over
+    if (!video_modes_resolve(pmask, VID_SYS_PAL50, f.autohdmi, &autorow)) { autorow = f.autohdmi; }
+    int trow = -1;                                                      // the first resolution that is not the mode in force
+    for (int i = 0; i < nl; i++) { if (lst[i] != f.autohdmi) { trow = PIC_DEFAULT_ROWS + i; break; } }
+    if (trow < 0) {                                                     // one resolution only, the mode in force: both defaults ask for it, so there is nothing to apply
+        CHECK(nl == 1);
+        r.m->key(KEY_LEFT);
+        r.m->key(KEY_ESCAPE);
+        CHECK(g_pm_applies == 0);
+        return;
+    }
     select_row(r, trow);
     r.m->key(KEY_RETURN);                                               // 4: RETURN on a mode: one apply, the question pending
     CHECK(g_pm_applies == 1 && picture_confirm_pending());
@@ -2259,10 +1677,12 @@ static void pm_page_case(const char *out, const CoreDesc *src, const char *core,
     picture_confirm_names(nw, sizeof(nw), pv, sizeof(pv));
     char want_now[96], want_prev[96];
     {
-        int rn = kPmRows[trow - 1], rp = autorow;
+        int rn = 0;
+        if (!video_modes_resolve(EDID_ROW_MASK, VID_SYS_PAL50, lst[trow - PIC_DEFAULT_ROWS], &rn)) { rn = lst[trow - PIC_DEFAULT_ROWS]; }
+        int rp = autorow;
         unsigned dn = pm_row_dhz(rn), dp = pm_row_dhz(rp);
-        snprintf(want_now, sizeof(want_now), "%s, %u.%u Hz", video_hdmi_name(pm_row_hdmi(rn)), dn / 10, dn % 10);
-        snprintf(want_prev, sizeof(want_prev), "%s, %u.%u Hz", video_hdmi_name(pm_row_hdmi(rp)), dp / 10, dp % 10);
+        snprintf(want_now, sizeof(want_now), "%s, %u.%u Hz", video_hdmi_name(rn % 6), dn / 10, dn % 10);
+        snprintf(want_prev, sizeof(want_prev), "%s, %u.%u Hz", video_hdmi_name(rp % 6), dp / 10, dp % 10);
     }
     CHECK(!strcmp(nw, want_now) && !strcmp(pv, want_prev));             // 5: the question names the new mode and the one that comes back
     ui_picture_question(8, nw, pv);
@@ -2287,541 +1707,196 @@ static void pm_page_case(const char *out, const CoreDesc *src, const char *core,
     r.m->key(KEY_ESCAPE);
     CHECK(g_pm_applies == a1);
 }
+#if !defined(RENDER_OWN_APP) || defined(RENDER_PM_CORE)
 static void pm_page_fixtures(const char *out)
 {
     static const PmFx fx[] = {
-        { "six",     { 17, 19, 159 }, 3, 7u, false, false, 1u << 2, 2, "* = the screen names this mode. Others may work: RETURN tries one and asks you to keep it." },
-        { "four",    { 17, 159, 0 },  2, 3u, false, false, 1u << 2, 2, "* = the screen names this mode. Others may work: RETURN tries one and asks you to keep it." },
-        { "one",     { 147, 0, 0 },   1, 0u, false, false, 1u << 1, 1, "* = the screen names this mode. Others may work: RETURN tries one and asks you to keep it." },
-        { "none",    { 0, 0, 0 },     0, 0u, false, true,  0,       0, "The screen did not name its modes. Every mode is listed; RETURN tries one." },
-        { "corrupt", { 17, 19, 159 }, 3, 7u, true,  false, 0,       0, "The screen did not name its modes. Every mode is listed; RETURN tries one." },
+        { "six",     { 17, 19, 159 }, 3, 7u, false, false, 1u << 2, 2, 2, PM_RATE_ONLY " 800 x 600, 1024 x 768 and 1280 x 1024 run at 60 Hz." },
+        { "four",    { 17, 159, 0 },  2, 3u, false, false, 1u << 2, 2, 2, PM_RATE_ONLY " 800 x 600 and 1024 x 768 run at 60 Hz." },
+        { "one",     { 147, 0, 0 },   1, 0u, false, false, 1u << 1, 1, 1, "Your screen offers 1 mode. Nothing changes until you pick one." PM_RATE },
+        { "none",    { 0, 0, 0 },     0, 0u, false, true,  0,       0, 2, "The screen did not name its modes; the standard TV modes are listed." PM_RATE },
+        { "corrupt", { 17, 19, 159 }, 3, 7u, true,  false, 0,       0, 2, "The screen did not name its modes; the standard TV modes are listed." PM_RATE },
     };
     for (const PmFx &f : fx) {
-        pm_page_case(out, &amiga1200_desc, "a1200", f);
-        pm_page_case(out, &nes_desc, "nes", f);
+#ifdef RENDER_PM_CORE                                       // T239 D17: a core's own build names its core (render.h RENDER_PART 2)
+        pm_page_case(out, RENDER_PM_CORE, f);
+#else
+        pm_page_case(out, &testcore::desc, "test", f);          // the shared bench: the made-up core
+#endif
     }
     ui_set_canvas(960, 540);
 }
+#endif
+
+
+#ifndef RENDER_OWN_APP
+// T259 P5 D12, D13: the Analog row of every core on a gateware with the A/V port register: it starts at "from Host" and writes the host's value (boot.cfg video=, here S-Video); Off, RGB and S-Video
+// write 0, 1, 2 to the register; going back to "from Host" writes the host's value again.
+static int g_av_written = -1;
+bool video_set_av_gateware(int mode) { g_av_written = mode; return true; }
+static int g_avcol_written = -1;
+bool video_set_av_colour_gateware(int col) { g_avcol_written = col; return true; }   // T259 D32
+static void analog_menu(const char *out)
+{
+    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
+    env.av = true;
+    CoreDesc *d = board_desc(&testcore::desc, &env);
+    Rig r(d, "/usb0/cores/analog_t259.cfg");
+    r.fs.put_text("/Flash/boot.cfg", "countdown=5\nautostart_s=5\ndirect=1\ndefault=0\nvideo=-1,-1,2\n");
+    r.c.started = true; r.c.program_loaded = true;
+    ui_open(d);
+    int ai = analog_index(d);
+    CHECK(ai >= 0 && d->settings[ai].nvalues == 4 && d->settings[ai].def == 0);
+    CHECK(!strcmp(d->settings[ai].values[0], "from Host") && !strcmp(d->settings[ai].values[1], "Off") && !strcmp(d->settings[ai].values[2], "RGB") && !strcmp(d->settings[ai].values[3], "S-Video"));
+    g_av_written = -1;
+    picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
+    r.vid->init();
+    CHECK(g_av_written == 2);                                           // D13: it starts at from Host, which is the host's S-Video; written at the start, not only when the row is changed (a large core's own bitstream powers up in RGB)
+    {   // a stored choice is written at the start too: Off
+        Rig o(d, "/usb0/cores/analog_t259_off.cfg");
+        o.c.started = true; o.c.program_loaded = true;
+        CHECK(o.st->set(ai, 1));
+        g_av_written = -1;
+        picture_start(&o.c, VID_SYS_PAL50, VID_HDMI_1080P);
+        CHECK(g_av_written == 0);
+    }
+    r.m->open();
+    r.m->key(KEY_F5); r.m->key('2');
+    int row = -1;
+    for (int i = 0; i < r.m->rows(); i++) { std::string l, v; bool a; ux_rowtext(r, i, &l, &v, &a); if (l == "Analog") { row = i; CHECK(v.find("from Host") != std::string::npos); } }
+    CHECK(row >= 0);
+    if (row < 0) { return; }
+    select_row(r, row);
+    static const struct { const char *text; int wrote; } step[] = { { "Off", 0 }, { "RGB", 1 }, { "S-Video", 2 } };
+    for (const auto &st : step) {
+        r.m->key(KEY_RIGHT);
+        std::string l, v; bool a;
+        ux_rowtext(r, row, &l, &v, &a);
+        UXCHECK(v.find(st.text) != std::string::npos && g_av_written == st.wrote, "Analog: expected %s written as %d, row says \"%s\", wrote %d", st.text, st.wrote, v.c_str(), g_av_written);
+    }
+    r.m->key(KEY_LEFT); r.m->key(KEY_LEFT);                              // S-Video, RGB, Off ...
+    g_av_written = -1;
+    r.m->key(KEY_LEFT);                                                  // ... from Host: back at the start, the host's value written again
+    CHECK(g_av_written == 2);
+    r.fs.put_text("/Flash/boot.cfg", "video=-1,-1,0\n");                // the host's row was switched Off meanwhile: from Host reads it again
+    r.m->key(KEY_RIGHT);
+    g_av_written = -1;
+    r.m->key(KEY_LEFT);
+    CHECK(g_av_written == 0);
+    {   // a boot.cfg above 8 KiB (the host's buffer is BOOT_TEXT_MAX): the line is read, not lost to a failed load
+        std::string big = "video=-1,-1,2\n";
+        while (big.size() < 8300) { big += "# " + std::string(200, 'x') + "\n"; }
+        CHECK(big.size() > 8192 && big.size() <= BOOT_TEXT_MAX);
+        r.fs.put_text("/Flash/boot.cfg", big);
+        r.m->key(KEY_RIGHT);
+        g_av_written = -1;
+        r.m->key(KEY_LEFT);
+        CHECK(g_av_written == 2);
+    }
+    ui_menu_render(*r.m); lv_timer_handler();
+    lv_obj_invalidate(lv_screen_active()); lv_timer_handler();
+    char p[512];
+    snprintf(p, sizeof(p), "%s/analog-video-page.png", out);
+    { PxRec::Pl g = r.px.place.empty() ? PxRec::Pl{ 32, 114, 960, 540 } : r.px.place.back(); png_out(p, 1920, 1080, g.x, g.y, g.w, g.h); }
+}
+// T259 D32: the A/V colour row, after Analog, only where the gateware has the setting (env->av_col: the status flag, no core name): Auto, NTSC, PAL, default Auto, written at the start
+// and at every change; a gateware with the A/V register but without the setting (the C128, the C64SCPU) gets no row and writes nothing.
+static void avcol_menu(void)
+{
+    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
+    env.av = true;
+    {   // the register without the colour setting: Analog yes, A/V colour no
+        CoreDesc *d = board_desc(&testcore::desc, &env);
+        CHECK(analog_index(d) >= 0 && avcol_index(d) < 0);
+    }
+    env.av_col = true;
+    CoreDesc *d = board_desc(&testcore::desc, &env);
+    Rig r(d, "/usb0/cores/avcol_t259.cfg");
+    r.fs.put_text("/Flash/boot.cfg", "countdown=5\nautostart_s=5\ndirect=1\ndefault=0\nvideo=-1,-1,1\n");
+    r.c.started = true; r.c.program_loaded = true;
+    ui_open(d);
+    int ci = avcol_index(d), ai = analog_index(d);
+    CHECK(ci == ai + 1 && d->settings[ci].nvalues == 3 && d->settings[ci].def == 0);
+    CHECK(!strcmp(d->settings[ci].key, "A/V colour") && !strcmp(d->settings[ci].values[0], "Auto") && !strcmp(d->settings[ci].values[1], "NTSC") && !strcmp(d->settings[ci].values[2], "PAL"));
+    g_avcol_written = -1;
+    picture_start(&r.c, VID_SYS_PAL50, VID_HDMI_1080P);
+    r.vid->init();
+    CHECK(g_avcol_written == 0);                                         // Auto at the start: written, a bitstream may hold the last value
+    {   // a stored choice is written at the start too: PAL
+        Rig o(d, "/usb0/cores/avcol_t259_pal.cfg");
+        o.c.started = true; o.c.program_loaded = true;
+        CHECK(o.st->set(ci, 2));
+        g_avcol_written = -1;
+        picture_start(&o.c, VID_SYS_PAL50, VID_HDMI_1080P);
+        CHECK(g_avcol_written == 2);
+    }
+    r.m->open();
+    r.m->key(KEY_F5); r.m->key('2');
+    int row = -1;
+    for (int i = 0; i < r.m->rows(); i++) { std::string l, v; bool a; ux_rowtext(r, i, &l, &v, &a); if (l == "A/V colour") { row = i; CHECK(v.find("Auto") != std::string::npos); } }
+    CHECK(row >= 0);
+    if (row < 0) { return; }
+    select_row(r, row);
+    static const struct { const char *text; int wrote; } step[] = { { "NTSC", 1 }, { "PAL", 2 } };
+    for (const auto &st : step) {
+        r.m->key(KEY_RIGHT);
+        std::string l, v; bool a;
+        ux_rowtext(r, row, &l, &v, &a);
+        UXCHECK(v.find(st.text) != std::string::npos && g_avcol_written == st.wrote, "A/V colour: expected %s written as %d, row says \"%s\", wrote %d", st.text, st.wrote, v.c_str(), g_avcol_written);
+    }
+    r.m->key(KEY_LEFT); r.m->key(KEY_LEFT);
+    CHECK(g_avcol_written == 0);                                         // back at Auto
+}
+#endif
+
+#ifdef RENDER_CORE_FILE
+#define RENDER_PART 3
+#include RENDER_CORE_FILE
+#undef RENDER_PART
+#endif
 
 int main(int argc, char **argv)
 {
     const char *out = argc > 1 ? argv[1] : "/tmp/coreapp-render";
-    char p[512];
-    if (getenv("MOCK_ONLY")) {                                      // T228: only the area shots (mock_shots, the click dummy's pictures), without the rest of the bench
-        mock_shots(out);
-        printf("coreapp render (MOCK_ONLY): %d checks, %d failed\n", checks, fails);
-        return fails ? 1 : 0;
-    }
-
-    CoreDesc *atari_main = board_desc(&atari800_desc);
-    Rig r(atari_main, "/usb0/cores/atari800.cfg");
-    r.fs.put_size("/usb0/roms/atari800/atarixl.rom", 16384);
-    r.fs.put_size("/usb0/roms/atari800/basic.rom", 8192);
-    r.fs.put_text("/usb0/games/arkanoid.atr", "x");
-    r.fs.put_text("/usb0/games/boulderdash.atr", "x");
-    r.fs.put_text("/usb0/games/notes.txt", "x");
-    r.c.started = true;
-    r.c.program_loaded = true;
-
-    ui_open(atari_main);
-    {   // T209 (UX review): the middle cut keeps a visible start and end at every real width, never a bare "..."
-        const char *names[] = { "Turrican_II_The_Final_Fight_Director_Cut_Disk_1_of_3_Fixed.d64", "Zak_McKracken_and_the_Alien_Mindbenders_Disk_1_Side_A.d64",
-                                "Last_Ninja_Remix_(1990)(System_3)[cr Fairlight][t +3].d64", "Amiga 1200 (AGA, 2 MB chip, 8 MB fast)" };
-        const TrxTheme &th = trx_theme();
-        for (int ni = 0; ni < 4; ni++) {
-            for (int w = 120; w <= 520; w += 8) {
-                char nb[64];
-                const char *o = trx_fit_mid(names[ni], w, th.body, nb, sizeof(nb));
-                CHECK(strcmp(o, "...") != 0);
-                CHECK(trx_text_w(o, th.body) <= w);
-            }
-        }
-        for (int ni = 0; ni < 2; ni++) {                       // the row as the Library builds it: the label the user sees holds the cut name, whole, inside the row
-            char nb[64], title[100];
-            const int rw = 504;
-            snprintf(title, sizeof(title), "%s", trx_fit_mid(names[ni], rw - 32 - trx_text_w("171 KB", th.caption) - th.space_md - 8, th.body, nb, sizeof(nb)));
-            TrxStatusRow sr = { title, "171 KB", TT_VIOLET, false, false };
-            lv_obj_t *row = trx_status_row(lv_screen_active(), 0, 0, rw, sr, 0);
-            lv_obj_update_layout(row);
-            for (uint32_t ci = 0; ci < lv_obj_get_child_count(row); ci++) {
-                lv_obj_t *ch = lv_obj_get_child(row, (int32_t)ci);
-                if (!lv_obj_check_type(ch, &lv_label_class) || !strcmp(lv_label_get_text(ch), "171 KB")) continue;
-                printf("LIBROW title '%s' label text '%s' w %d box %d\n", title, lv_label_get_text(ch), trx_text_w(lv_label_get_text(ch), th.body), (int)lv_obj_get_width(ch));
-                CHECK(strcmp(lv_label_get_text(ch), title) == 0);
-                CHECK(trx_text_w(lv_label_get_text(ch), th.body) <= lv_obj_get_width(ch));
-                CHECK(strncmp(lv_label_get_text(ch), "...", 3) != 0);
-            }
-            lv_obj_delete(row);
-        }
-    }
-    {   // T101 S9: the splash the core app puts up first: the whole splash once, then only the bar and its label per step, then a message
-        // (a ROM file missing) takes it away
-        static uint16_t prev[960 * 540];
-        ui_splash_open("Atari 800", "85acf2b  2026-10-12", 4);
-        unsigned first = 0;
-        for (size_t k = 0; k < 960 * 540; k++) first += prev[k] != fb[k];
-        CHECK(first > 20000);
-        memcpy(prev, fb, sizeof(prev));
-        const char *labels[4] = { "Reading the settings", "Setting the picture", "Libraries on the stick", "ROM files, then the core" };
-        for (int i = 0; i < 4; i++) {
-            ui_splash_step(i, labels[i]);
-            unsigned d = 0;
-            for (size_t k = 0; k < 960 * 540; k++) d += prev[k] != fb[k];
-            printf("SPLASH step %d: %u px changed\n", i, d);
-            CHECK(d > 0 && d < 12000);
-            memcpy(prev, fb, sizeof(prev));
-            snprintf(p, sizeof(p), "%s/atari-splash_%d.png", out, i);
-            png(p, 2);
-        }
-        ui_message("ROM files", "atarixl.rom is missing", true);
-        lv_timer_handler();
-        CHECK(!trx_splash_up());
-        snprintf(p, sizeof(p), "%s/atari-splash_rom.png", out);
-        png(p, 2);
-        ui_message_clear();
-        lv_timer_handler();
-    }
-    r.m->open();
-
-    struct { const char *name; int area_key; int tab; } shots[] = {
-        { "home",     KEY_F1, 1 },
-        { "library",  KEY_F3, 1 },
-        { "machine",  KEY_F5, 1 },
-        { "settings", KEY_F5, 2 },
-        { "actions",  KEY_F7, 1 },
-        { "system",   KEY_F8, 1 },
-    };
-    for (unsigned i = 0; i < sizeof(shots) / sizeof(shots[0]); i++) {
-        r.m->key(shots[i].area_key);
-        r.m->key('0' + shots[i].tab);
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        snprintf(p, sizeof(p), "%s/atari-%s.png", out, shots[i].name);
-        png(p, 2);
-    }
-
-    {   // T167 S3: a question card (veil, card) with a bar below it, and the bar alone, over the system screen: a tick of the bar changes the bar's card and
-        // nothing else; no state between two draw tasks holds a pixel of what lies behind the cards
-        static HostOs dos;
-        AppDlg dlg(&dos, &r.fs);
-        for (int variant = 0; variant < 2; variant++) {
-            std::atomic<bool> done(false);
-            std::thread worker;
-            if (variant == 1) {
-                worker = std::thread([&] { dlg.message("Unzip", "Not enough memory."); done = true; });
-                for (int i = 0; i < 3000 && !dlg.open(); i++) {
-                    dlg.service();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-                CHECK(dlg.open());
-            }
-            void *h = dlg.progress_open(variant ? "Building the image" : "Writing the set", 100);
-            dlg.service();
-            ui_dialog_render(dlg);
-            lv_timer_handler();
-            snprintf(p, sizeof(p), "%s/atari-dialog-bar%d_0.png", out, variant);
-            png(p, 2);
-            int by = variant ? 540 - 28 - 74 - 6 : 540 - 28 - 74 - 24;
-            int n = 0, bad = 0, states = 0, visits = 0, ebad = 0;
-            ovp::run_reset();
-            for (int i = 1; i <= 14; i++) {
-                char text[32];
-                snprintf(text, sizeof(text), "file %d of 14", i);
-                dlg.progress_set(h, 7, text);
-                dlg.service();
-                ovp::begin(fb, 200, by, 560, 74);
-                ui_dialog_render(dlg);
-                lv_timer_handler();
-                int st, vi;
-                bad += ovp::end(&st, &vi);
-                states += st; visits += vi; n++;
-                if (variant) {                                                // the veil and the question's card stand: the band above the bar does not change at all
-                    ovp::begin(fb, 0, 150, 960, 250);
-                    dlg.progress_set(h, 0, "again");
-                    dlg.service();
-                    ui_dialog_render(dlg);
-                    lv_timer_handler();
-                    ebad += ovp::end(&st, &vi, 8);
-                }
-            }
-            snprintf(p, sizeof(p), "%s/atari-dialog-bar%d_1.png", out, variant);
-            png(p, 2);
-            {   // the worst moment of the run, as the person saw it
-                ovp::Pic saved = ovp::paste_worst(fb);
-                snprintf(p, sizeof(p), "%s/overlay_dialog%d_worst.png", out, variant);
-                png(p, 2);
-                ovp::paste_back(fb, saved);
-            }
-            printf("overlay dialog %d: %d ticks, %d states, %d visits, %d foreign pixels, %d changed outside the bar\n", variant, n, states, visits, bad, ebad);
-            CHECK(n == 14 && visits >= n && states >= n);
-            OVCHECK(bad == 0);
-            OVCHECK(ebad == 0);
-            dlg.progress_close(h);
-            dlg.service();
-            if (variant == 1) {
-                dlg.take_key(KEY_RETURN);
-                worker.join();
-            }
-            dlg.service();
-            ui_dialog_render(dlg);
-            lv_timer_handler();
-        }
-    }
-
-    {   // T167 S4: the menu's own job display (a new image written in steps: "Building the image", NN %). The row is in the pane, not an overlay, but it is redrawn the
-        // same way: every tick changes its text, and no state between two draw tasks may hold a pixel that is not the pane's own (the rows of the old and the new picture,
-        // the pane colour). The probe watches the rows of the pane.
-        Rig j(board_desc(&atari800_desc), "/usb0/cores/atari800j.cfg");
-        j.fs.put_text("/usb0/games/x.atr", "x");
-        j.c.started = true;
-        j.c.program_loaded = true;
-        auto pick = [&](const char *label) {
-            char l[100], rt[100], sb[100];
-            bool act;
-            for (int i = 0; i < j.m->rows(); i++) {
-                j.m->row(i, l, sizeof(l), rt, sizeof(rt), &act, sb, sizeof(sb));
-                if (!strcmp(l, label)) {
-                    while (j.m->selected() > i) j.m->key(KEY_UP);
-                    while (j.m->selected() < i) j.m->key(KEY_DOWN);
-                    return true;
-                }
-            }
-            return false;
-        };
-        j.m->open();
-        j.m->key(KEY_F1);                                                       // T212 D5: the task belongs to the drive: F1, the D1: row, RETURN opens its list
-        bool ok = pick("D1:");
-        CHECK(ok);
-        if (ok) { j.m->key(KEY_RETURN); ok = pick("Create blank ATR"); CHECK(ok); }
-        if (ok) {
-            j.m->key(KEY_RETURN);
-            for (int i = 0; i < 8 && strcmp(j.m->title(), "/") != 0; i++) j.m->key(KEY_LEFT);
-            ok = pick("usb0/");
-            if (ok) { j.m->key(KEY_RETURN); ok = pick("games/"); }
-            if (ok) { j.m->key(KEY_RETURN); }
-            CHECK(ok);
-        }
-        if (ok) {
-            j.m->key(KEY_RETURN);                                               // "Create here"
-            for (int i = 0; i < 30; i++) j.m->key(KEY_BACK);
-            for (const char *c = "prog"; *c; c++) j.m->key(*c);
-            j.m->key(KEY_RETURN);
-            CHECK(j.m->busy());
-            ui_menu_render(*j.m);
-            lv_timer_handler();
-            lv_area_t jr = { 190, 76, 949, 225 };                               // where the job row stands is found, not assumed: the row object of the "Building the image" label
-            { lv_obj_t *scr = lv_screen_active(); lv_obj_update_layout(scr); lv_obj_t *lb = find_label(scr, "Building"); CHECK(lb != 0); if (lb) { lv_obj_get_coords(lv_obj_get_parent(lb), &jr); } }
-            snprintf(p, sizeof(p), "%s/atari-job_0.png", out);
-            png(p, 2);
-            int n = 0, bad = 0, states = 0, visits = 0;
-            for (int i = 0; i < 400 && j.m->busy(); i++) {
-                j.m->tick();
-                if (!j.m->busy()) { break; }                                   // the tick that ends the job swaps the job row for the page again: a rebuild of the screen, not a refresh of the row
-                ovp::begin(fb, jr.x1, jr.y1, jr.x2 - jr.x1 + 1, jr.y2 - jr.y1 + 1);
-                ui_menu_render(*j.m);
-                lv_timer_handler();
-                int st, vi;
-                bad += ovp::end(&st, &vi, 6);
-                states += st; visits += vi; n++;
-            }
-            snprintf(p, sizeof(p), "%s/atari-job_1.png", out);
-            png(p, 2);
-            printf("overlay job: %d ticks, %d states, %d visits, %d foreign pixels\n", n, states, visits, bad);
-            CHECK(n >= 5 && visits >= n && states >= n);
-            OVCHECK(bad == 0);
-        }
-    }
-
-    {   // T160 (board 2026-10-31): the volume keys' line is on screen on every page, not only on F5 / Settings. A core without a Volume of its own gets the generic one;
-        // per page: the pane without the line, then the key and the line (the chip in the top bar must change pixels, the rows none), then the line run out (the pane as before).
-        Rig v(board_desc(&atari800_desc), "/usb0/cores/atari800v.cfg");
-        v.c.started = true;
-        v.m->open();
-        const int pages[] = { KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F7 };
-        static uint16_t before[960 * 540];
-        for (int pk : pages) {
-            v.m->key(pk);
-            v.io.t += 5000;
-            v.m->toast_expire();
-            ui_menu_render(*v.m); ui_toast_render(*v.m); lv_timer_handler();
-            memcpy(before, fb, sizeof(before));
-            v.m->key('{');
-            CHECK(v.m->toast_text()[0] != 0);
-            ui_menu_render(*v.m); ui_toast_render(*v.m); lv_timer_handler();
-            size_t shown = 0, card = 0;                                        // T187 D4/S2: the message is a chip in the top bar (y < 36); where the card used to stand nothing changes
-            for (int y = 0; y < 34; y++) for (int x = 150; x < 960; x++) shown += fb[y * 960 + x] != before[y * 960 + x];
-            if (pk != KEY_F5) {                                                // (F5 may list the Volume row, whose value changes with the key)
-                int bx0 = 999, bx1 = -1, by0 = 999, by1 = -1;
-                for (int y = 450; y < 490; y++) for (int x = 200; x < 760; x++) {
-                    if (fb[y * 960 + x] != before[y * 960 + x]) { card++; bx0 = x < bx0 ? x : bx0; bx1 = x > bx1 ? x : bx1; by0 = y < by0 ? y : by0; by1 = y > by1 ? y : by1; }
-                }
-                if (card) { printf("CARDPIX F%d: %zu px in [%d,%d - %d,%d] tab '%s' title '%s' status '%s'\n", pk - KEY_F1 + 1, card, bx0, by0, bx1, by1, v.m->tab_name(), v.m->title(), v.m->status()); }
-            }
-            snprintf(p, sizeof(p), "%s/volume_toast_F%d.png", out, pk - KEY_F1 + 1);
-            png(p, 2);
-            CHECK(shown > 100);                                              // the chip with its text, whatever the page behind it
-            CHECK(card == 0);                                                // and no card over the rows
-            v.io.t += 5000;
-            CHECK(v.m->toast_expire());
-            ui_menu_render(*v.m); ui_toast_render(*v.m); lv_timer_handler();
-        }
-    }
-
-    {   // T181, T187 D2: the hotkey items (modifier and one key per action) are 7 rows of the Hotkeys page (opened from F5 / Input, tab 4) of a core with a default map.
-        // The same core with and without them: the opened page differs by the rows, F8 System is the same pixels (it lists none of them).
-        static CoreDesc hd;
-        static Setting hs[SETTINGS_MAX];
-        CHECK(!hk_extend(&atari800_desc, &hd, hs));
-        CHECK(hd.nsettings == atari800_desc.nsettings + 1 + HK_NACT - 1);
-        Rig base(&atari800_desc, "/usb0/cores/atari800hb.cfg");
-        Rig hot(&hd, "/usb0/cores/atari800hk.cfg");
-        base.c.started = true; hot.c.started = true;
-        base.m->open(); hot.m->open();
-        static uint16_t without[960 * 540];
-        // item 6: the same core, the page closed (its F5 Input tab, the row "Hotkeys >") against the page open
-        auto differ = [&](int page, int tab) {
-            hot.m->open(); ui_menu_forget_rows();
-            int pa = -1, pp = -1;                                              // the tab that holds the page, found through the tree (T205: not tab 4 of F5 any more)
-            for (int a = 0; a < hot.m->tree().nareas && pa < 0 && tab; a++) {
-                for (int tt = 0; tt < hot.m->tree().a[a].ntabs; tt++) {
-                    const MenuTab &tb = hot.m->tree().a[a].tabs[tt];
-                    if (tb.page && tb.count > 0 && hot.m->tree().e[tb.first].kind == EK_SETTING && !strcasecmp(hot.c.desc->settings[hot.m->tree().e[tb.first].index].key, HK_KEY_MOD)) { pa = a; pp = tb.parent; break; }
-                }
-            }
-            if (tab && pa >= 0) { page = FKEYS[hot.m->tree().a[pa].key[1] - '1']; tab = hot.m->tree().a[pa].tabs[pp].n; }
-            hot.m->key(page); if (tab) hot.m->key('0' + tab);
-            ui_menu_render(*hot.m); lv_timer_handler();
-            memcpy(without, fb, sizeof(without));
-            if (tab) {                                                         // the Hotkeys row opens its page (found by name: T205 put other rows above it)
-                for (int i = 0; i < hot.m->rows(); i++) {
-                    char l[200], v[200]; bool a;
-                    hot.m->row(i, l, sizeof(l), v, sizeof(v), &a);
-                    if (!strcmp(l, "Hotkeys")) { select_row(hot, i); break; }
-                }
-                hot.m->key(KEY_RETURN);
-            }
-            ui_menu_render(*hot.m); lv_timer_handler();
-            size_t diff = 0;
-            for (int y = 36; y < 540 - 28; y++) for (int x = 148; x < 960; x++) diff += fb[y * 960 + x] != without[y * 960 + x];
-            return diff;
-        };
-        auto differ8 = [&]() {                                               // F8 System of the core without the items against the one with them: the same pixels
-            base.m->key(KEY_F8);
-            ui_menu_render(*base.m); lv_timer_handler();
-            memcpy(without, fb, sizeof(without));
-            hot.m->key(KEY_F8);
-            ui_menu_render(*hot.m); lv_timer_handler();
-            size_t diff = 0;
-            for (int y = 36; y < 540 - 28; y++) for (int x = 148; x < 960; x++) diff += fb[y * 960 + x] != without[y * 960 + x];
-            return diff;
-        };
-        size_t f8 = differ8();
-        size_t f5 = differ(KEY_F5, 4);
-        printf("hotkey rows: F5 Hotkeys page %zu pixels differ, F8 System %zu\n", f5, f8);
-        snprintf(p, sizeof(p), "%s/hotkeys_F5_page.png", out);
-        png(p, 2);
-        CHECK(f5 > 3000);                                                    // 7 rows of about 42 px at 812 px wide, text only
-        CHECK(f8 == 0);
-        {   // T207 S4: RETURN on the Reset row asks for the key (entry_ is up, the row says what it waits for); ESC takes it back
-            memcpy(without, fb, sizeof(without));
-            for (int i = 0; i < hot.m->rows(); i++) {                          // the Reset row by its name: the page's first row is not the same since T205
-                char l[200], v[200]; bool a;
-                hot.m->row(i, l, sizeof(l), v, sizeof(v), &a);
-                if (!hot.m->heading(i) && strstr(l, "Reset")) { select_row(hot, i); break; }
-            }
-            ui_menu_render(*hot.m); lv_timer_handler();
-            memcpy(without, fb, sizeof(without));
-            hot.m->key(KEY_RETURN);
-            CHECK(hot.m->learning());
-            ui_menu_render(*hot.m); lv_timer_handler();
-            size_t d = 0;
-            for (int y = 36; y < 540 - 28; y++) for (int x = 148; x < 960; x++) d += fb[y * 960 + x] != without[y * 960 + x];
-            printf("hotkey learn prompt: %zu pixels differ from the page\n", d);
-            CHECK(d > 500);
-            snprintf(p, sizeof(p), "%s/hotkeys_F6_learn.png", out);
-            png(p, 2);
-            hot.m->key(KEY_ESCAPE);
-            CHECK(!hot.m->learning());
-        }
-    }
-
-    // the message view a core that cannot start shows
-    ui_message("This core cannot be started", "The bundle is \"vc20\" but the core in the FPGA is \"atari800\". The core stays held.", true);
-    lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/atari-held.png", out);
-    png(p, 2);
-
-    // T104, board 2026-10-16: a key that only moves the selection must restyle two rows, not rebuild the
-    // pane. Measured here, because "feels slow" is not a number: the frame must not be built again, the
-    // cheap path must have counted the move, and the area LVGL is asked to redraw must stay near two
-    // rows instead of the whole pane.
-    r.m->key(KEY_F5);                                        // the core's settings tab: rows, so DOWN has somewhere to go
-    r.m->key('1');
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    uint32_t frames0 = trx_shell_frames(), cheap0 = ui_cheap_moves();
-    r.m->key(KEY_DOWN);
-    ui_menu_render(*r.m);
-    uint32_t moved_px = inv_pixels();
-    lv_timer_handler();
-    CHECK(ui_cheap_moves() == cheap0 + 1);                   // the move went through the cheap path
-    CHECK(trx_shell_frames() == frames0);                    // and the frame was not built again
-    // two rows of about 36 x 864 px are ~62,000; the whole pane is ~356,000. The bound sits between
-    // them, well clear of both, so it catches a pane rebuild and not a row that grew a line.
-    CHECK(moved_px > 0 && moved_px < 100000);
-    printf("one key moved %u pixels of the pane\n", (unsigned)moved_px);
-    // the control for the bound: the first render of another tab does rebuild, and that is a big area
-    r.m->key(KEY_F7);
-    r.m->key('1');
-    ui_menu_render(*r.m);
-    uint32_t rebuilt_px = inv_pixels();
-    lv_timer_handler();
-    CHECK(rebuilt_px > moved_px * 4);
-    // a changed row is not a selection move: the pane is built again
-    r.m->key(KEY_F5);
-    r.m->key('1');
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    uint32_t cheap1 = ui_cheap_moves();
-    r.m->key(KEY_RIGHT);                                     // a setting's value changes: new text in a row
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    CHECK(ui_cheap_moves() == cheap1);                       // nothing cheap about a row whose text moved
-
-
-    // T104 (board 2026-10-22: "scrolling is ultra slow"): walking down a long list. Inside the window a step is a selection
-    // move (above); a step past its last row used to rebuild the whole pane, every step from there on. Now the rows that exist
-    // are written again, and only the labels whose text moved repaint. Counted per step, and the picture must be the one a
-    // build from scratch makes.
-    for (int i = 0; i < 60; i++) {
-        snprintf(p, sizeof(p), "/zgame%02d.atr", i);
-        r.fs.put_text(p, "x");
-    }
-    r.m->key(KEY_F3);
-    r.m->key('1');
-    r.m->relist();
-    ui_menu_render(*r.m);
-    lv_timer_handler();
+#ifdef RENDER_CORE_FIRST                                            // T239 D17: a core's own build, its cases before the shared pages (render.h)
     {
-        uint32_t fr0 = trx_shell_frames(), ch0 = ui_cheap_moves(), ip0 = ui_inplace_moves(), total = 0, worst = 0, worst_after_edge = 0;
-        int steps = 0;
-        for (int i = 0; i < 40; i++) {
-            r.m->key(KEY_DOWN);
-            ui_menu_render(*r.m);
-            uint32_t px_n = inv_pixels();
-            lv_timer_handler();
-            total += px_n;
-            worst = px_n > worst ? px_n : worst;
-            if (i >= 19 && px_n > worst_after_edge) {            // step 17 leaves the first window: its ".." row has no value, the next rows have one
-                worst_after_edge = px_n;
-            }
-            steps++;
+        const int rc = RENDER_CORE_FIRST(out, argc, argv);
+        if (rc >= 0) {
+            return rc;
         }
-        printf("scroll: %d steps, %u px in all, worst step %u px, worst after the first window shift %u px, %u cheap, %u in place, "
-               "%u frames rebuilt\n", steps, (unsigned)total, (unsigned)worst, (unsigned)worst_after_edge, (unsigned)(ui_cheap_moves() - ch0),
-               (unsigned)(ui_inplace_moves() - ip0), (unsigned)(trx_shell_frames() - fr0));
-        CHECK(trx_shell_frames() == fr0);                    // the frame never moves while the list scrolls
-        CHECK(ui_inplace_moves() - ip0 >= 20);               // the steps past the window's edge were written in place
-        CHECK(worst_after_edge < 100000);                    // a step costs a few thousand label pixels, not the 356,000 of the pane
-        CHECK(total / steps < 100000);
-        // the same state built from scratch must look the same, pixel for pixel
-        static uint16_t kept[960 * 540];
-        memcpy(kept, fb, sizeof(kept));
-        ui_menu_forget_rows();
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        CHECK(memcmp(kept, fb, sizeof(kept)) == 0);
-        // and a row whose value changed (a setting) is written in place as well, the same picture again
-        r.m->key(KEY_F5);
-        r.m->key('1');
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        uint32_t ip1 = ui_inplace_moves();
-        r.m->key(KEY_RIGHT);
-        ui_menu_render(*r.m);
-        uint32_t edit_px = inv_pixels();
-        lv_timer_handler();
-        CHECK(ui_inplace_moves() == ip1 + 1);
-        CHECK(edit_px > 0 && edit_px < 100000);
-        memcpy(kept, fb, sizeof(kept));
-        ui_menu_forget_rows();
-        ui_menu_render(*r.m);
-        lv_timer_handler();
-        CHECK(memcmp(kept, fb, sizeof(kept)) == 0);
-        printf("one value change: %u px\n", (unsigned)edit_px);
     }
+#endif
 
-    // the terminal skin, same code
-    trx_skin_set(TRX_SKIN_TERMINAL);
-    r.m->key(KEY_F5);
-    r.m->key('1');
-    ui_menu_render(*r.m);
-    lv_timer_handler();
-    snprintf(p, sizeof(p), "%s/atari-settings-terminal.png", out);
-    png(p, 2);
-
-    // T104.2: the C64 (the application opens again for its own title chip; LVGL starts over). Its browser offers two actions for a .prg, and the second asks for the start address in a row of its own. The
-    // same ui.cc draws it; what is checked is that the prompt reaches the screen as the row the menu model gives.
-    {
-        trx_skin_set(TRX_SKIN_PANEL);
-        Rig c(trx64u::desc(), "/flash/trx64u/c64.cfg", trx64u::merge());           // the C64's menu is its record (T104.2 D10)
-        c.fs.put("/usb0/x.prg", std::vector<uint8_t>{ 0x00, 0xC0, 0x60, 0x60 });
-        c.c.started = true;
-        ui_open(&c64_desc);
-        c.m->open();
-        ui_menu_render(*c.m);
-        lv_timer_handler();
-        snprintf(p, sizeof(p), "%s/c64-home.png", out);
-        png(p, 2);
-        c.m->key(KEY_F3);                                        // the media level: usb0 is the first row
-        c.m->key(KEY_RETURN);                                    // opens the stick: ../ is first, x.prg second
-        c.m->key(KEY_DOWN);
-        c.m->key(KEY_RETURN);
-        CHECK(c.m->chooser());
-        ui_menu_render(*c.m);
-        lv_timer_handler();
-        snprintf(p, sizeof(p), "%s/c64-chooser.png", out);
-        png(p, 2);
-        c.m->key(KEY_DOWN);
-        c.m->key(KEY_RETURN);
-        CHECK(c.m->entering());
-        c.m->key('1'); c.m->key('0');
-        ui_menu_render(*c.m);
-        lv_timer_handler();
-        snprintf(p, sizeof(p), "%s/c64-prompt.png", out);
-        png(p, 2);
-        char l[100], r[100]; bool a;
-        c.m->row(0, l, 100, r, 100, &a);
-        CHECK(!strcmp(l, "Start address") && !strcmp(r, "$10_"));
-        c.m->key(KEY_ESCAPE);
-        c.m->key(KEY_F5);                                        // the machine's own tab: the program slot and the freeze setting
-        c.m->key('2');
-        ui_menu_render(*c.m);
-        lv_timer_handler();
-        snprintf(p, sizeof(p), "%s/c64-settings.png", out);
-        png(p, 2);
-    }
-
-    a1200_menu(out);
-    modes_menu(out);
+#ifndef RENDER_OWN_APP                                              // T239 D17: the shared bench's cases on the made-up core
+    row_rules();
+    modes_menu(out, &testcore::desc, "test", ".tst");
+#endif
+#ifdef RENDER_RTC_CORE
     rtc_menu(out);
     follow_menu(out);
-    modes_picture_row(out);
-    ddt_menu(out);
-    c128_kit_menu(out);
-    diag_pages(out, 960, 540, "");
-    diag_pages(out, 720, 576, "-576p");
+#endif
     ui_set_canvas(960, 540);
-    areas_core();
+#ifdef RENDER_CORE_CANVAS
+    RENDER_CORE_CANVAS();
+#endif
     list_rules(out);
     ux_rules();
     ux_chrome();
     hotkey_learn(out);
+#ifdef RENDER_UX_JOBS
     ux_shots(out);
-    ux_longname();
+#endif
+#if !defined(RENDER_OWN_APP) || defined(RENDER_PM_CORE)
     pm_page_fixtures(out);
-    ux_wifi(out);
-    mock_shots(out);                                                // T228: the area shots of TRX64U and the A1200, last, so every check above runs as before
-    printf("coreapp render: %d checks, %d failed\n", checks, fails);
+#endif
+#ifndef RENDER_OWN_APP
+    analog_menu(out);
+    avcol_menu();
+    ux_wifi(out, &testcore::desc, "test");
+#endif
+#ifdef RENDER_CORE_LATE
+    RENDER_CORE_LATE(out);
+#endif
+    printf("coreapp render (%s): %d checks, %d failed\n", RENDER_APP_NAME, checks, fails);
     return fails ? 1 : 0;
 }

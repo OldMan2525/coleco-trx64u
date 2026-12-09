@@ -91,7 +91,11 @@ module cpc_core #(
     output wire [15:0] c_wdf_mask,
     output wire        c_wdf_wren,
     input  wire [127:0] c_rd_data,
-    input  wire        c_rd_valid
+    input  wire        c_rd_valid,
+
+    // T259 D30: the Gate Array's line and vertical sync, sys_clk, one clock after color_mix, high in the pulse (HSYNC_O, VSYNC_O): layer 2 measures the rate from them
+    output reg         av_hs = 1'b0,
+    output reg         av_vs = 1'b0
 );
     // ================================================================ the app's settings (cpu_clk) into sys_clk
     wire [7:0]  r_ctrl;
@@ -304,6 +308,9 @@ module cpc_core #(
         .R_out(cm_r), .G_out(cm_g), .B_out(cm_b), .HSync_out(cm_hs), .VSync_out(cm_vs), .HBlank_out(cm_hb), .VBlank_out(cm_vb)
     );
     wire [15:0] rgb565 = {cm_r[7:3], cm_g[7:2], cm_b[7:3]};
+    always @(posedge sys_clk) begin   // T259 D30: the Gate Array's syncs for the rate measure
+        av_hs <= cm_hs; av_vs <= cm_vs;
+    end
     wire        pw_quiet, frame_tgl;
     wire [7:0]  fb_latest, fb_seq;
     wire [15:0] fb_over;

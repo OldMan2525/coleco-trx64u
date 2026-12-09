@@ -28,7 +28,7 @@ struct TrxTheme {
 };
 
 // T164 D10a: the canvas the view is laid out on. 960 x 540 (trx_compact() false), or the mode's own size when the mode is narrower than 960
-// (trx_canvas_for in trxcanvas.h): then the shell has a narrower rail and thinner bars and every caller lays out for the width it is given
+// (576p: 720 x 540, T259 D17; trx_canvas_for in trxcanvas.h): then the shell has a narrower rail and thinner bars and every caller lays out for the width it is given
 // (trx_canvas_w / _h). The caller builds the frame again after a change (trx_shell_forget()).
 void trx_canvas_set(int w, int h);
 int trx_canvas_w(void);
@@ -197,6 +197,8 @@ struct TrxStatusRow {
     bool selected, dim;
 };
 lv_obj_t *trx_status_row(lv_obj_t *par, int x, int y, int w, const TrxStatusRow &r, int *next_y);
+// T262 P9: new texts and colours for a row built by trx_status_row, in place; false: the row has to be built again (its meta word came or went).
+bool trx_status_row_retext(lv_obj_t *row, const TrxStatusRow &r, int w);
 int trx_status_row_h(void);
 
 // setting_row.xml with its control: a switch (`toggle`, on/off) or the value as text. Returns the row.
@@ -207,6 +209,7 @@ struct TrxSettingRow {
     TrxTone tone;                    // the switch's colour when on (violet; amber for a risky setting)
 };
 lv_obj_t *trx_setting_row(lv_obj_t *par, int x, int y, int w, const TrxSettingRow &r, int *next_y);
+bool trx_setting_row_retext(lv_obj_t *row, const TrxSettingRow &r, int w);   // T262 P9: in place; false: built again (a ring, or another kind of control)
 int trx_setting_row_h(void);                  // the height without the 1 px gap
 
 // A label at the left, a value at the right (the MACHINE panel of the C64 screen). Returns the y of the next one.
@@ -245,7 +248,7 @@ lv_obj_t *trx_pbar(lv_obj_t *par, int x, int y, int w, int h, uint32_t track, ui
 void trx_pbar_set(lv_obj_t *bar, int value, int range);
 
 // T167: the parent of every panel drawn over the screen (progress pages, questions, the splash). Not lv_layer_top(): see trxview.cc.
-// trx_overlay_gen() moves whenever the container was made again (a frame rebuild with lv_obj_clean(scr) deletes it with its panels).
+// trx_overlay_gen() moves when the container is deleted (a frame rebuild with lv_obj_clean(scr) deletes it with its panels) and when it is made again.
 lv_obj_t *trx_overlay(void);
 uint32_t trx_overlay_gen(void);
 
