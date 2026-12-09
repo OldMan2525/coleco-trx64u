@@ -1,8 +1,9 @@
 // T162: the bug report of the generic core application - the sections, the descriptor's named registers (D3: those and no others are read), the file
-// on the SD card, the REST route, and no secrets (P4). The descriptors are the real ones where the claim is about them (Amiga, Apple IIe, C64) and the
+// on the SD card, the REST route, and no secrets (P4). The descriptors are the real ones where the claim is about them (Amiga, Apple IIe: their units amiga_corereport and apple2_corereport) and the
 // test core where a register or a setting has to be made up.
 #include <string>
 #include <set>
+#include <vector>
 #include "check.h"
 #include "fakes.h"
 #include "test_core.h"
@@ -13,10 +14,8 @@
 #include "desc_check.h"
 #include "listgrow.h"
 #include "settings.h"
-#include "trx64u_menu.h"
-extern const CoreDesc amiga_desc, amiga1200_desc, apple2_desc, c64_desc;
 
-const CoreDesc *const core_table[] = { &testcore::desc, &amiga_desc, &amiga1200_desc, &apple2_desc, &c64_desc, 0 };
+const CoreDesc *const core_table[] = { &testcore::desc, 0 };
 
 static bool has(const std::string &s, const char *part) { return s.find(part) != std::string::npos; }
 
@@ -143,6 +142,28 @@ int main()
         CHECK(has(t, "declares no register list"));
         CHECK(r.io.reads.empty());
     }
+    // ---- T257 S7, D6: a register of a page above 0 (the C128's E) and a name longer than the column - the digits and the padding are the report's own,
+    // not the board's printf ($E104 kept whole, a one-byte value in two digits, a 48-character name not cut); the check takes the whole 64 KiB window
+    {
+        Rig r;
+        static const ReportReg paged[] = { { "VDC R22 character total and displayed horizontal", 0xE104, 1 }, { "short", 0xE1A0, 2 } };
+        r.d.report_regs = paged; r.d.nreport_regs = 2;
+        r.io.regs[0x104] = 0x84;                                  // FakeIo keeps 0x000-0xFFF: 0xE104 reads regs[0x104]
+        r.io.regs[0x1A0] = 0x0D; r.io.regs[0x1A1] = 0x00;
+        std::string t(g_out, core_report_build(&r.c, 0, false, "", 0, g_out, sizeof(g_out)));
+        CHECK(has(t, "VDC R22 character total and displayed horizontal $E104 = $84\n"));
+        CHECK(has(t, "short                                    $E1A0 = $000D\n"));
+        CHECK(!has(t, "%*") && !has(t, "$104 "));
+        CoreDesc d = testcore::desc;                              // the test core as it is (the rig's settings name operations it does not register)
+        d.report_regs = paged; d.nreport_regs = 2;
+        CHECK(!desc_check(&d));
+        static const ReportReg top[] = { { "top", 0xFFFC, 4 } };
+        d.report_regs = top; d.nreport_regs = 1;
+        CHECK(!desc_check(&d));
+        static const ReportReg past[] = { { "past", 0xFFFD, 4 } };
+        d.report_regs = past;
+        CHECK(desc_check(&d) && strstr(desc_check(&d), "64 KiB"));
+    }
     // ---- S3: no secrets ------------------------------------------------------------------------------------------------------------------------
     {
         Rig r;
@@ -229,37 +250,6 @@ int main()
         CHECK_EQ(st, 405);
         CHECK_EQ(s_rest_calls, 1);
     }
-    // ---- D3 in the real descriptors ---------------------------------------------------------------------------------------------------------------
-    {
-        const CoreDesc *real[] = { &amiga_desc, &amiga1200_desc, &apple2_desc, &c64_desc };
-        for (const CoreDesc *d : real) {
-            CHECK(d->nreport_regs > 0 && d->report_regs);
-            CHECK(!desc_check(d));
-        }
-        // a malformed list is refused by the check
-        CoreDesc d = amiga_desc;
-        static const ReportReg odd[] = { { "three", 0x10, 3 } };
-        d.report_regs = odd; d.nreport_regs = 1;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "report_regs"));
-        static const ReportReg unnamed[] = { { "", 0x10, 1 } };
-        d.report_regs = unnamed;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "report_regs"));
-        static const ReportReg far_[] = { { "far", 0xFFE, 4 } };
-        d.report_regs = far_;
-        CHECK(desc_check(&d) && strstr(desc_check(&d), "report_regs"));
-    }
-    // the report of a real descriptor names its registers
-    {
-        SpyIo io; FakeFs fs; CoreCtx c;
-        memset(&c, 0, sizeof(c));
-        c.desc = &apple2_desc; c.io = &io; c.fs = &fs;
-        int n = core_report_build(&c, 0, false, "", 0, g_out, sizeof(g_out));
-        std::string t(g_out, n);
-        CHECK(has(t, "STATUS (b0 reset, b1 held, b2 cold)"));
-        CHECK(has(t, "Apple IIe"));
-        CHECK_EQ((int)io.reads.size(), 4 + 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1);
-        delete c.ops;
-    }
     // ---- D4: the media lines carry the file's name and its size in bytes, no hash --------------------------------------------------------------
     {
         Rig r;
@@ -321,12 +311,31 @@ int main()
         ListGrow::free_heap() = 0;
         core_report_edid_reader() = 0;
     }
-    // ---- gate fix 10a: the biggest report there is - trx64u's whole menu (the most settings), the largest EDID the reader returns, a log of the full 16 KB - fits, nothing is cut
+    // ---- gate fix 10a: the biggest report there is - a core with 207 settings (the count of the largest menu there was), each with an 18 character label and a 14 character value (a row of the report is about 50 bytes), the largest
+    // EDID the reader returns, a log of the full 16 KB - fits, nothing is cut. (T239.3 P1-8: a synthetic core; the biggest real menu is TRX64-Ultimate's, which repeats this.)
     {
-        const CoreDesc *d = trx64u::desc();
+        static const int N_WORST = 207;                           // as many rows as the largest menu of a core had when this was made (trx64u's 207), labels and values as long as the real ones come
+        static std::vector<std::string> names;
+        static std::vector<Setting> rows;
+        names.clear(); rows.clear();
+        for (int i = 0; i < N_WORST; i++) {
+            char k[64];
+            snprintf(k, sizeof(k), "Setting label %03d", i);
+            names.push_back(k);
+        }
+        static const char *const v8[8] = { "Value of row 0", "Value of row 1", "Value of row 2", "Value of row 3", "Value of row 4", "Value of row 5", "Value of row 6", "Value of row 7" };
+        for (int i = 0; i < N_WORST; i++) {
+            Setting st0;
+            memset(&st0, 0, sizeof(st0));
+            st0.key = names[i].c_str(); st0.values = v8; st0.nvalues = 8; st0.def = i & 7; st0.when = WHEN_LIVE;
+            rows.push_back(st0);
+        }
+        static CoreDesc worst = testcore::desc;
+        worst.settings = rows.data(); worst.nsettings = N_WORST;
+        const CoreDesc *d = &worst;
         SpyIo io; FakeFs fs; CoreCtx c;
         memset(&c, 0, sizeof(c));
-        c.desc = d; c.io = &io; c.fs = &fs; c.merge = trx64u::merge();
+        c.desc = d; c.io = &io; c.fs = &fs;
         Settings st(d->settings, d->nsettings, d->store, &fs, "/sd/cores/worst.cfg", 0);
         st.load();
         c.settings = &st;
@@ -361,6 +370,31 @@ int main()
         ListGrow::free_heap() = 0;
         core_report_edid_reader() = 0;
         g_edid_len = 0;
+    }
+    // ---- T170 D2: the serial port trace section - only for a core with the capability "iec_trace" whose page answers "IECT" (FakeIo masks the page to 0x000-0xFFF) ----
+    {
+        static const char *const trace_caps[] = { "iec", "iec_trace" };
+        static const char *const iec_only[] = { "iec", "drive_a" };
+        Rig r;
+        r.d.caps = trace_caps; r.d.ncaps = 2;
+        std::string t0(g_out, core_report_build(&r.c, 0, false, "", 0, g_out, sizeof(g_out)));
+        CHECK(!has(t0, "Serial port trace"));                      // the capability, no page
+        memcpy(r.io.regs, "IECT", 4); r.io.regs[4] = 1; r.io.regs[5] = 10;
+        r.io.regs[0x14] = 0;                                       // no event
+        std::string t1(g_out, core_report_build(&r.c, 0, false, "", 0, g_out, sizeof(g_out)));
+        CHECK(has(t1, "== Serial port trace (T170) =="));
+        CHECK(has(t1, "No event recorded."));
+        CHECK(t1.find("== Serial port trace") < t1.find("== Heap =="));
+        r.d.caps = iec_only; r.d.ncaps = 2;                        // "iec" but not "iec_trace", the page there: not read at all
+        r.io.reads.clear();
+        std::string t2(g_out, core_report_build(&r.c, 0, false, "", 0, g_out, sizeof(g_out)));
+        CHECK(!has(t2, "Serial port trace"));
+        bool page_f = false;
+        for (uint32_t a : r.io.reads) page_f = page_f || (a >= 0xF000u && a < 0x10000u);
+        CHECK(!page_f);
+        r.d.caps = 0; r.d.ncaps = 0;                               // the page, no capability: not read
+        std::string t3(g_out, core_report_build(&r.c, 0, false, "", 0, g_out, sizeof(g_out)));
+        CHECK(!has(t3, "Serial port trace"));
     }
     DONE("test_corereport");
 }

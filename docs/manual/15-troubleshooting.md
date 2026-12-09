@@ -26,13 +26,13 @@
 | Note: `refused: built for another host contract` | The `.cor` is for another host | Use the `.cor` files of the release that you installed |
 | Note: `refused: routed against host <key>, this host is <key>` | The `.cor` is built against another host image | Use the `.cor` files of the release that you installed |
 | Core stays held, the screen names a missing file | A required ROM is not there | Put the file in `roms/` in the folder of the core (12.2). The core starts by itself |
-| F3 **Z**: `Unzip is not installed.` | `unzip.u2a` and `miniz.u2a` are not in `cores/apps` on the SD card | Copy both files from the release into `cores/apps` on the SD card |
+| F3 **Z**: `Unzip is not installed.` | `unzip.u2a` is not in `cores/apps` on the SD card | Copy the file from the release into `cores/apps` on the SD card |
 | Core says a file has the wrong size | Wrong ROM | Use the file with the size that the screen shows |
 | Amiga: `Kickstart not found` | No `.rom` in the `roms/` folder of the core | Put a 256 KB or 512 KB `.rom` in `cores/amiga/roms/` |
 | Apple IIe: a disk image does not mount | `diskii.rom` is missing | Put `diskii.rom` in `cores/apple2/roms/` and reload the ROMs |
 | ZX Spectrum Next: `Error initializing SD card!` | No `next.img` yet | Put the image in `cores/zxnext/roms/` or mount one (11.12). The core looks again every second and starts over when the image is there |
 | Header: `no network` | No link or no address | Check the cable. The F7 page shows the link state (7.1) |
-| After a direct start the core is not the one you want | The auto entry | Change it on **F5** with **D** (6.2) |
+| After a direct start the core is not the one you want | The auto entry | Change it on **F5** with **A** (6.2) |
 | Cannot get back to the host: F8 System has no `Return to host menu` | The core cannot give the FPGA back to the host (the TRX64 core) | Switch the power off and on. Hold **C=** (3.7.2) |
 | The menu of a core is cut at the right | The screen mode is narrower than 960 px and the core is an older build | Use the `.cor` of the current release: it has the compact layout (4.10) |
 | After a change of the picture the screen goes back by itself | The host and the cores ask 8 s: any key keeps the mode. **LEFT** and **ESC** go back at once | Press a key (not **LEFT** or **ESC**) within 8 s (8.4.8) |

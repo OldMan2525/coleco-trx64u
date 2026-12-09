@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "corefolder.h"
+#include "keyboard.h"
 
 // T148: a core reads its ROMs from its own folder only. What lies in the old places is copied there first (rom_import: it does nothing once
 // every spec has its file), then the folder is scanned. Without a .cor path (a developer start) the old search over the roots stays.
@@ -31,6 +32,9 @@ int boot_put_roms(CoreCtx *c, const RomResult *res, char *msg, int msglen)
     const CoreDesc *d = c->desc;
     for (int i = 0; i < d->nroms; i++) {
         const RomSpec &s = d->roms[i];
+        if (s.into) {                             // T258: a part is put with the image it belongs to
+            continue;
+        }
         if (res[i].why[0]) {                      // T185 S3: an optional file that was refused: told on the screen's notice line and the console
             printf("[core] %s\n", res[i].why);
             if (!c->notice_pending) {
@@ -41,8 +45,13 @@ int boot_put_roms(CoreCtx *c, const RomResult *res, char *msg, int msglen)
         if (res[i].status != ROM_FOUND) {
             continue;
         }
-        if (res[i].hit.size > sizeof(rombuf) || !rom_read(c->fs, &res[i].hit, rombuf)) {
-            snprintf(msg, msglen, "%s: cannot read %s/%s (the medium is gone?)", s.role, res[i].hit.dir, res[i].hit.name);
+        if (res[i].hit.size > sizeof(rombuf) ||
+            !(res[i].composed ? rom_compose(c->fs, d->roms, d->nroms, i, res, rombuf) : rom_read(c->fs, &res[i].hit, rombuf))) {
+            if (res[i].composed) {
+                snprintf(msg, msglen, "%s: cannot read the parts of the image in %s (the medium is gone?)", s.role, res[i].hit.dir);
+            } else {
+                snprintf(msg, msglen, "%s: cannot read %s/%s (the medium is gone?)", s.role, res[i].hit.dir, res[i].hit.name);
+            }
             return 1;
         }
         OpIn in = in_blob("data", rombuf, res[i].hit.size);
@@ -52,7 +61,11 @@ int boot_put_roms(CoreCtx *c, const RomResult *res, char *msg, int msglen)
             snprintf(msg, msglen, "%s", r.msg[0] ? r.msg : "the core did not take the ROM");
             return rc;
         }
-        printf("[core] %s: %s/%s (%u bytes)\n", s.role, res[i].hit.dir, res[i].hit.name, (unsigned)res[i].hit.size);
+        if (res[i].composed) {
+            printf("[core] %s: made from its parts in %s (%u bytes)\n", s.role, res[i].hit.dir, (unsigned)res[i].hit.size);
+        } else {
+            printf("[core] %s: %s/%s (%u bytes)\n", s.role, res[i].hit.dir, res[i].hit.name, (unsigned)res[i].hit.size);
+        }
     }
     c->rom_key_loaded = d->rom_key ? d->rom_key(c) : 0;      // T216 D16: what the ROMs now in the machine were chosen by
     // the ROM set (T104 5.2): the member the choice names, read like a named file and handed to the base's own placement
@@ -79,12 +92,20 @@ int boot_put_roms(CoreCtx *c, const RomResult *res, char *msg, int msglen)
 
 int boot_put_builtin_rom(CoreCtx *c, const char *put_op, char *msg, int msglen)
 {
+    bool known = false;
+    for (int i = 0; put_op && i < c->desc->nroms; i++) {
+        known = known || (c->desc->roms[i].put_op && !strcmp(c->desc->roms[i].put_op, put_op));
+    }
+    if (!known) {
+        snprintf(msg, msglen, "no ROM of this core is put by \"%s\"", put_op ? put_op : "");
+        return 1;
+    }
     RomResult res[ROMS_MAX];
     if (scan_roms(c, res, msg, msglen) != ROM_FOUND) {
         return 1;
     }
     for (int i = 0; i < c->desc->nroms; i++) {
-        if (!c->desc->roms[i].put_op || strcmp(c->desc->roms[i].put_op, put_op)) {
+        if (!c->desc->roms[i].into && (!c->desc->roms[i].put_op || strcmp(c->desc->roms[i].put_op, put_op))) {
             res[i].status = ROM_MISSING;                 // only this one goes in
         }
     }
@@ -94,6 +115,19 @@ int boot_put_builtin_rom(CoreCtx *c, const char *put_op, char *msg, int msglen)
 void boot_apply_settings(CoreCtx *c, bool all)
 {
     regset_apply(c, all);
+}
+
+// The one release of the machine at the end of every start (start, reload, restart, cold reset, the media set): a bitstream that run.cc found not to be this core's (P1-4,
+// CoreCtx::identity_refused) is never released, whatever asks; the answer is the reason of the start notice.
+static int release_core(CoreCtx *c, char *msg, int msglen)
+{
+    if (c->identity_refused) {
+        snprintf(msg, msglen, "%s", c->identity_why);
+        return 1;
+    }
+    c->desc->release(c, msg, msglen);
+    c->started = true;
+    return 0;
 }
 
 int boot_finish(CoreCtx *c, char *msg, int msglen)
@@ -107,9 +141,7 @@ int boot_finish(CoreCtx *c, char *msg, int msglen)
         return 0;                                 // T180 D2: the start (or the media set) releases the machine once, after the media are in; the settings that depend on the program are in
     }
     c->io->delay_ms(d->reset_ms);
-    d->release(c, msg, msglen);
-    c->started = true;
-    return 0;
+    return release_core(c, msg, msglen);
 }
 
 static int need_program(CoreCtx *c, char *msg, int msglen)
@@ -121,10 +153,20 @@ static int need_program(CoreCtx *c, char *msg, int msglen)
     return 0;
 }
 
+bool boot_offers_return(const CoreCtx *c)
+{
+    return !c->board || c->board->can_return_host;
+}
+
+bool boot_leave_key(int key)
+{
+    return key == KEY_BREAK || key == KEY_ESCAPE;
+}
+
 BootResult boot_start(CoreCtx *c, BootUi *ui)
 {
     const CoreDesc *d = c->desc;
-    char msg[240];
+    char msg[400];                              // the sentence of an image that can also be made from its parts names them (T258): longer than an operation's message (OP_MSG_MAX)
     if (d->romset || d->window_media || d->sector_media || d->mouse) {
         engines_of(c);                            // made here, on the one task there is, before any other task asks for it
     }
@@ -137,6 +179,8 @@ BootResult boot_start(CoreCtx *c, BootUi *ui)
     RomWait wait;
     bool told = false;
     bool refused = false;                         // a ROM set found and refused: told at once, looked at again after 5 s (T104 5.1)
+    const bool way_back = boot_offers_return(c);
+    char shown[400 + 160];
     while (d->nroms || d->romset) {
         RomStatus st = d->nroms ? scan_roms(c, res, msg, sizeof(msg)) : ROM_FOUND;
         if (st == ROM_FOUND && d->romset) {
@@ -154,11 +198,21 @@ BootResult boot_start(CoreCtx *c, BootUi *ui)
         }
         refused = d->romset && st >= ROM_WRONG_SIZE;
         if (wait.step(st, msg)) {
-            ui->message("ROM files", msg, true);
+            snprintf(shown, sizeof(shown), "%s%s", msg, way_back ? "\n\nPress RUN/STOP to return to the host menu." : "");
+            ui->message("ROM files", shown, true);
             told = true;
         }
         ui->tick();
-        c->io->delay_ms(refused ? 5000 : wait.delay_ms());
+        for (uint32_t waited = 0, total = refused ? 5000 : wait.delay_ms(); waited < total; waited += 50) {
+            if (way_back && ui->leave_asked()) {
+                char err[120];
+                if (!ui->return_to_host(err, sizeof(err))) {          // it does not come back when it works; the core stays held and the wait goes on
+                    snprintf(shown, sizeof(shown), "%s\n\nThe way back did not work: %s", msg, err);
+                    ui->message("ROM files", shown, true);
+                }
+            }
+            c->io->delay_ms(50);
+        }
     }
     if (told) {
         ui->clear();
@@ -173,8 +227,9 @@ BootResult boot_start(CoreCtx *c, BootUi *ui)
         return BOOT_WAITING_PROGRAM;
     }
     // step 7
-    d->release(c, msg, sizeof(msg));
-    c->started = true;
+    if (release_core(c, msg, sizeof(msg))) {
+        return BOOT_WAITING_PROGRAM;              // a bitstream that is not this core's: held
+    }
     return BOOT_RUNNING;
 }
 
@@ -215,9 +270,7 @@ int boot_cold_reset(CoreCtx *c, char *msg, int msglen)
     d->init(c, msg, msglen);                      // hold
     boot_apply_settings(c, false);                // the reset-time items go in while the core is held
     c->io->delay_ms(d->reset_ms);
-    d->release(c, msg, msglen);
-    c->started = true;
-    return 0;
+    return release_core(c, msg, msglen);
 }
 
 int boot_reload(CoreCtx *c, char *msg, int msglen)
@@ -324,9 +377,7 @@ static int reload(CoreCtx *c, char *msg, int msglen, bool rescan, bool cold, boo
     }
     boot_apply_settings(c, cold);                 // a restart writes every setting, the live ones too, as the start does
     c->io->delay_ms(d->reset_ms);
-    d->release(c, msg, msglen);
-    c->started = true;
-    return 0;
+    return release_core(c, msg, msglen);
 }
 
 int boot_warm_reset(CoreCtx *c, char *msg, int msglen)
@@ -347,10 +398,18 @@ int boot_warm_reset(CoreCtx *c, char *msg, int msglen)
     return boot_cold_reset(c, msg, msglen);
 }
 
+// base 3.3 (svc_board.h): a library puts back the ROM of one role of the descriptor, by the put operation that role names
+static const ArgSpec put_builtin_args[] = { ARG_STRING("put_op", 63) };
+static int op_put_builtin_rom(CoreCtx *c, const OpArgs &a, OpOut &o)
+{
+    return boot_put_builtin_rom(c, a.s(0), o.msg, o.msglen) ? OPE_FAILED : OPE_OK;
+}
+
 void boot_register(OpRegistry &r)
 {
     r.add_op("machine.warm_reset", 0, 0, op_hook<boot_warm_reset>);
     r.add_op("machine.cold_reset", 0, 0, op_hook<boot_cold_reset>);
     r.add_op("machine.reload_roms", 0, 0, op_hook<boot_reload>);
     r.add_op("machine.restart", 0, 0, op_hook<boot_restart>);
+    r.add_op("machine.put_builtin_rom", put_builtin_args, 1, op_put_builtin_rom);
 }

@@ -98,7 +98,13 @@ module nes_core #(
     output wire [15:0] c_wdf_mask,
     output wire        c_wdf_wren,
     input  wire [127:0] c_rd_data,
-    input  wire        c_rd_valid
+    input  wire        c_rd_valid,
+    // the machine's own line and vertical sync, high = active, held from one dot to the next (cpu_clk side, no clock crossing here): top.v counts the
+    // lines of a frame from them for the standard of the A/V port (the scan-out of the frame buffer, hdmi_out.v)
+    output wire        av_hs,
+    output wire        av_vs,
+    // T259 D34: the Console type register's rate (1 = NTSC, 60 Hz; PAL and Dendy are 50 Hz), the A/V standard until the PPU has shown a frame (it sits in reset with no cartridge)
+    output wire        av_cfg60
 );
     // ---------------------------------------------------------------- the app's requests (sys_clk) into the machine clock
     wire [7:0]  ctrl;
@@ -171,7 +177,7 @@ module nes_core #(
     wire [15:0] sample;
     wire [5:0]  color;
     wire [8:0]  cycle, scanline;
-    wire        px_ce_o, corepaused, apu_ce, nes_hblank, nes_vblank;
+    wire        px_ce_o, corepaused, apu_ce, nes_hblank, nes_vblank, nes_hsync, nes_vsync;
     wire [1:0]  joypad_clock;
     wire [2:0]  joypad_out;
     wire [4:0]  pad_data1, pad_data2;
@@ -196,7 +202,7 @@ module nes_core #(
         .debug_dots(1'b0),
         .mapper_has_savestate(), .increaseSSHeaderCount(1'b0), .save_state(1'b0), .load_state(1'b0), .savestate_number(2'd0),
         .sleep_savestate(), .state_loaded(),
-        .hsync(), .hblank(nes_hblank), .vsync(), .vblank(nes_vblank), .composite_a(), .composite_b(),
+        .hsync(nes_hsync), .hblank(nes_hblank), .vsync(nes_vsync), .vblank(nes_vblank), .composite_a(), .composite_b(),
         .Savestate_SDRAMAddr(), .Savestate_SDRAMRdEn(), .Savestate_SDRAMWrEn(), .Savestate_SDRAMWriteData(), .Savestate_SDRAMReadData(8'd0),
         .SaveStateExt_Din(), .SaveStateExt_Adr(), .SaveStateExt_wren(), .SaveStateExt_rst(), .SaveStateExt_Dout(64'd0), .SaveStateExt_load(),
         .SAVE_out_Din(), .SAVE_out_Dout(64'd0), .SAVE_out_Adr(), .SAVE_out_rnw(), .SAVE_out_ena(), .SAVE_out_be(), .SAVE_out_done(1'b0),
@@ -257,6 +263,14 @@ module nes_core #(
         .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy), .e_wdf_data(e_wdf_data),
         .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)
     );
+
+    // the machine's rate for the A/V port: the PPU's hsync and vsync (ppu.sv: high = active; dots 278..302 of the line, three lines from 244 at NTSC,
+    // 269 at PAL and Dendy), sampled on every dot (px_q, the frame writer's strobe). top.v counts the lines from one vertical sync to the next.
+    reg         ax_hs = 1'b0, ax_vs = 1'b0;
+    always @(posedge cpu_clk) if (px_q) begin ax_hs <= nes_hsync; ax_vs <= nes_vsync; end
+    assign av_hs = ax_hs;
+    assign av_vs = ax_vs;
+    assign av_cfg60 = (sys_cfg == 2'd0);
 
     // the raster the host's scaler locks to: 504 dots of 4 clocks, 312 lines, colour 0; not tied to the machine, never stops
     reg [1:0] dph = 2'd0;

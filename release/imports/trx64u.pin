@@ -1,18 +1,10 @@
-# trx64u.cor: the large TRX64 .cor that runs OUR generic core application (T104.2): the monolith bitstream of TREX/TRX64-Ultimate (read only, never built
-# here) plus coreapp.bin of stage trxapps, packed by tools/pack_import_cor.sh in ci/package.sh. A new bitstream = a new pin, reviewed.
-# Shell variables; the bitstream is a file of the TRX64-Ultimate CI generic package trx64-ultimate/<PKG_VERSION>.
+# trx64u.cor is TRX64-Ultimate's file (T239.3 D21, P1-8): their CI builds, tests and delivers it, this package takes it by its sha256 and changes no byte
+# (ci/imports.py pack copies it from the builder's store, finish checks it again). Shell variables. Release form (T261 D5, D7): the asset COR_FILE of
+# their pre-release RELEASE in the builds repository, and beside it the applications only trx64u has (U2A), each taken unchanged by name, sha256 and size;
+# a later build is a new pin, reviewed. The .cor may carry the window of the C64 character ROM its Timewarp font needs (T261 D9).
 ID=trx64u
-NAME="TRX64U"
-VERSION=31e69921
-# T230 S1: main-31e69921 is the TRX64-Ultimate release 0.3.0 (Gitea prerelease trx64-main-31e69921, release run 2323; its manifest carries "version": "0.3.0")
-SEMVER=0.3.0
-PKG_VERSION=main-31e69921
-BIT_FILE=c64_basic.bit
-BIT_SHA256=149b4dfb3cba0948949d9cf83420b0113cd65d3a8ecf9e4c644a89b50b368733
-ICON=tools/core_logos/trx64/icon.rgb565
-DESC=coreapp/cores/trx64u/menu.toml
-OPS=tests/coreapp/golden/ops_trx64u.txt
-# T228 R21 item 7: record 8 of the .cor, the files the application installs into the core folder (the SID player's C64 programs, release/imports/trx64u_files/README)
-FILES=release/imports/trx64u_files
-# T228: deactivated on 2026-11-17 (Alex, "only deactivate! do not delete .. first we fix the UI, then we build the core again", translated) by a
-# line that set PIPELINE to false (ci/package.sh packed nothing then); the line is gone since 2026-11-18: T228 is merged, trx64u ships in 0.2.0.
+RELEASE=fw-main-fde82e26
+COR_FILE=trx64u.cor
+COR_SHA256=ef991e6023a9bdb4ab891b4d75ebbd5f1eaa5676a0bd5610ef3bc5e143b8ed5f
+COR_SIZE=3920812
+U2A="trex_crt.u2a:4992891b5c6b71b5e09b68cfac92e29037a6bdd9ce41467d3fad91be4c353c76:89045"

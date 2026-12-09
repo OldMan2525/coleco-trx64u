@@ -105,7 +105,7 @@ module tb;
     wire [7:0] pxl_rdata, tx_rdata; wire pxe_v, pxe_f, ovl_own;
     wire [2:0] dp, dn; wire cp, cn; wire scl, sda;
     hdmi_out dut (
-        .clk50(clk50), .cpu_clk(cpu_clk), .sys_clk(sys_clk), .cdce_rst(cdce_rst), .gt_rst(gt_rst), .c64_type(1'b0), .fam_v60(1'b0),
+        .clk50(clk50), .cpu_clk(cpu_clk), .sys_clk(sys_clk), .vmode_sys(2'd0), .cdce_rst(cdce_rst), .gt_rst(gt_rst), .c64_type(1'b0), .fam_v60(1'b0),
         .core_decouple(1'b0),
         .refclk_p(refclk), .refclk_n(~refclk), .data_p(dp), .data_n(dn), .clk_p(cp), .clk_n(cn),
         .scl_low(scl), .sda_low(sda), .i2c_done(i2c_done),
@@ -417,7 +417,7 @@ module tb;
         wait (dut.running && gt_ready);
         // status register (the module on the bus, not the sequence)
         ovl_rd(15'h4F04, rd); if (rd !== 8'h48) fail("status magic 0x4F04", rd, 8'h48);
-        ovl_rd(15'h4F05, rd); if (rd !== 8'd1) fail("status version 0x4F05", rd, 1);
+        ovl_rd(15'h4F05, rd); if (rd !== 8'd2) fail("status version 0x4F05", rd, 2);   // T265 P4: version 2 adds the A/V register 0x4F0A
         ovl_rd(15'h4F06, rd); if (rd[2:0] !== 3'b111) fail("status flags 0x4F06 (running, pix_locked, gt_ready)", rd, 7);
         if (MODE == 0) begin
             ovl_wr(15'h4F00, 8'd0);                                  // 576p50

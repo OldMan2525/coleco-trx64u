@@ -1,6 +1,6 @@
 // The socket side both applications' web servers share (T192.1 P6, Q5): one listening task, one task per client, the HTTP request read by httpreq.h, and
 // after an accepted upgrade the WebSocket framing of wsproto.h. Board code - lwIP sockets and FreeRTOS tasks. What is served is the application's:
-// it implements NetApp (the core application over its service registry: restsrv.cc; the host application over its snapshot: hostapp/webnet.cc).
+// it implements NetApp (the core application over its service registry: restsrv.cc; the host application over its snapshot: host/app/lib/webnet.cc).
 #ifndef COREAPP_NETTRANSPORT_H
 #define COREAPP_NETTRANSPORT_H
 
@@ -33,6 +33,9 @@ public:
     // True while the application answers every request with a short fixed refusal (the core app's start gate): the transport then serves one client at a
     // time from static buffers and allocates nothing, so a client polling a long start cannot take heap the start itself needs.
     virtual bool starting() { return false; }
+    // T268 B1: once the head of a request with a body is read, where the body goes (HttpReq::plan): -1 the inline body as before (the host application), 0 read it
+    // (q->sink set or not, q->skip_body), a status refuses it. Called on the client's task.
+    virtual int body_plan(HttpReq *q) { (void)q; return -1; }
 };
 
 struct NetConfig {

@@ -254,7 +254,10 @@ module layer2_c264 #(
     output wire win_port_rom,
     output wire win_port_use,
     output wire [7:0] win_port_wdata,
-    output wire win_port_we
+    output wire win_port_we,
+    // T259 D30, the large core's flat build only (layer2_extra, mono/core.toml): the TED raster's rate (a field of fewer than 288 lines = 60 Hz), the
+    // standard of the A/V port's scan-out of the frame buffer (hdmi_out.v), quasi-static
+    output wire av_v60
 );
 
     wire c64_atn_i, c64_clk_i, c64_data_i;
@@ -297,6 +300,7 @@ module layer2_c264 #(
     // TED clock enable (c264_core.v), mutes the sound and keeps the dummy raster for the scaler running.
     wire tp_motor_on, tp_write;
     wire [7:0] tp_pin;
+    wire av_hs, av_vs;
     c264_core #(.ID_TRX2(0)) c2 (
         .sys_clk(sys_clk), .sys_rst(sys_rst), .cpu_clk(cpu_clk), .mclk(mclk), .ui_clk(ui_clk), .ui_rst(ui_rst),
         .reset_req(core_reset_req), .halt_req(c64_halt_req | machine_ctl[1] | app_stop | mc_halt_s[1]), .halted(c2_halted), .running(c2_running),
@@ -317,8 +321,20 @@ module layer2_c264 #(
         .dbg_re(dbg_re && dbg_trx_sel), .dbg_addr(dbg_addr[11:0]), .j_rdata(trx_j_rdata), .j_rvalid(trx_j_rvalid),
         .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy), .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask),
         .e_wdf_wren(e_wdf_wren),
-        .tp_read_pin(c2n_read_i), .tp_sense_pin(c2n_sense_i), .tp_motor_on(tp_motor_on), .tp_write(tp_write), .tp_pin(tp_pin)
+        .tp_read_pin(c2n_read_i), .tp_sense_pin(c2n_sense_i), .tp_motor_on(tp_motor_on), .tp_write(tp_write), .tp_pin(tp_pin),
+        .av_hs(av_hs), .av_vs(av_vs)
     );
+
+    // T259 D30 (D8): the A/V port's standard is the TED raster's rate: a field of fewer than 288 lines (between two rising edges of the vertical
+    // sync) is 60 Hz (NTSC), else 50 Hz (PAL). A stopped TED (the machine's pause) keeps the last value.
+    reg        hs_d = 1'b0, vs_d = 1'b0, v60_r = 1'b0;
+    reg [9:0]  ln = 10'd0;
+    always @(posedge sys_clk) begin
+        hs_d <= av_hs; vs_d <= av_vs;
+        if (av_vs && !vs_d) begin v60_r <= ln < 10'd288; ln <= 10'd0; end
+        else if (av_hs && !hs_d && ln != 10'h3FF) ln <= ln + 10'd1;
+    end
+    assign av_v60 = v60_r;
     assign c64_halted = c2_halted;
     assign c64_leds = {4'b0000, c2_running};
 

@@ -90,6 +90,10 @@ int video_mode_index(int hdmi, int sys);
 // Where a picture of w x h source pixels goes in that frame: output size ow x oh and position, `bias` as for video_layout (source pixels, they
 // scale with the picture). Pure.
 void video_layout_scaled(int w, int h, int hdmi, int sys, int scale_mode, int bias_x, int bias_y, int *ow, int *oh, int *x0, int *y0);
+// T272 (#127): the same for a source pixel of the shape ax : ay (width : height; 0 or 1 : 1 is square, video_layout_scaled). Fit and Fill keep the shape
+// w * ax : h * ay; Integer is a whole factor per axis: the largest height factor that fits, the width factor the nearest whole number to it times ax / ay,
+// both lowered together until the width fits (the VIC-20's 5 : 3 at 1080p: 5 x 3). Pure.
+void video_layout_aspect(int w, int h, int ax, int ay, int hdmi, int sys, int scale_mode, int bias_x, int bias_y, int *ow, int *oh, int *x0, int *y0);
 // T164 WP16 (G2, G14): the gateware's request (0x4F00) and status (0x4F04..) registers in the overlay window, which every core has through the host.
 // The status tells the gateware from an old host (magic), and when a requested mode is up. The access goes through GwIo so a test can play the
 // register file; the board's wrapper below supplies the real one. Offsets are bytes of the overlay window.
@@ -105,12 +109,17 @@ void video_layout_scaled(int w, int h, int hdmi, int sys, int scale_mode, int bi
 #define GW_FOLLOW     0x4F02               // T234: write 0 Off / 1 On (Amiga cores: the HDMI frame follows the core's frame); read back at 0x4F0C. Version 4
 #define GW_FOLLOW_AT  0x4F0C
 #define GW_SCALE_AT   0x4F0A               // T222: the scale in use
+#define GW_AV         0x4F0A               // T259 P5: write/read the A/V port (a mode_req with GW_F_AV set): b1:0 mode 0 Off / 1 RGB / 2 S-Video, b3:2 standard (0: the core's), b6:5 colour system (T259 D32, a mode_req with GW_F_AVCOL set)
+#define GW_AV_MENU    0x10                 // T259 P7: 0x4F0A b4 = the menu is shown (the pixel layer is on the analogue picture too); a gateware with GW_F_AVCOL does not keep it
+#define GW_AV_COL_SHIFT 5                  // T259 D32: 0x4F0A b6:5
 #define GW_MAGIC      0x48
 #define GW_F_GT_READY   0x01
 #define GW_F_PIX_LOCKED 0x02
 #define GW_F_RUNNING    0x04
 #define GW_F_ROW_LOCKED 0x08
 #define GW_F_C64_TYPE   0x10
+#define GW_F_AVCOL      0x20               // T259 D32: 0x4F0A b6:5 is the A/V colour system (set by the mode_req of every gateware whose A/V picture comes out of av_rgb.v)
+#define GW_F_AV         0x40               // T259 P5: 0x4F0A is the A/V port register (set by every mode_req that decodes it: the host's and each large core's copy since T259 P6; a core without the bit has no A/V port)
 #define GW_F_REFUSED    0x80
 struct GwStatus {
     bool    present;                       // the magic answered
@@ -137,6 +146,26 @@ bool video_gw_has_follow(const GwStatus &st);
 // Writes Frame follow (0 Off, 1 On), polls 0x4F0C until it reads back, then waits until the transmitter runs again on a locked pixel clock (the gateware re-tunes the
 // synthesizer for the other row set like after a mode request) or `timeout_ms` has passed. False: not 0 / 1, not read back, or not up in time.
 bool video_gw_set_follow_io(const GwIo *io, int on, int timeout_ms);
+// T259 P5: a gateware with the A/V port register (status bit GW_F_AV of 0x4F06; the version says nothing about it: the Amiga copies are version 4, the others 2). The register is the host's: it keeps its value across a core start.
+bool video_gw_has_av(const GwStatus &st);
+// Writes the A/V mode (VID_AV_*, standard 0: the core's own raster). False: not a mode. No read-back: 0x4F0A reads the scale in use on a VIC-scaler gateware.
+bool video_gw_set_av_io(const GwIo *io, int mode);
+// T259 D32: the A/V colour system, independent of the rate (VID_AVCOL_*): a gateware whose status has GW_F_AVCOL. Written with the mode (b6:5, kept by every other write of 0x4F0A).
+bool video_gw_has_av_colour(const GwStatus &st);
+bool video_gw_set_av_colour_io(const GwIo *io, int col);
+#define VID_AVCOL_AUTO 0                   // NTSC at a 60 Hz raster and for the System Mode NTSC-50, else PAL (T259 D8, D27)
+#define VID_AVCOL_NTSC 1
+#define VID_AVCOL_PAL  2
+#define VID_AVCOL_COUNT 3
+// T259 P7: sets the menu bit (b4) with the last mode written by video_gw_set_av_io (RGB until one is); a later mode write keeps the bit. Call it only on a gateware with the register.
+void video_gw_set_av_menu_io(const GwIo *io, bool menu);
+// T259 D25: the core shows its own picture through the pixel layer (the C128's VDC), so the A/V port scans the layer out as for the menu: b4 is set
+// while the menu is shown OR this is; a mode write and a menu change keep it.
+void video_gw_set_av_layer_io(const GwIo *io, bool layer);
+#define VID_AV_OFF    0
+#define VID_AV_RGB    1
+#define VID_AV_SVIDEO 2
+#define VID_AV_COUNT  3
 // The row of the request for (sys, hdmi) in such a gateware: 1024 x 768 and 1280 x 1024 are taken as 800 x 600 at 60 Hz, every PC row at 50 Hz as 576p (U16 D5).
 // In any other gateware the plain mode index.
 int video_gw_row_for(const GwStatus &st, int sys, int hdmi);
@@ -162,6 +191,16 @@ bool video_set_smooth_gateware(int on);
 // T234: does the gateware under this core have Frame follow (video_gw_has_follow)? And set it (0 / 1). Board side.
 bool video_gateware_follow(void);
 bool video_set_follow_gateware(int on);
+// T259 P5: does the gateware under this core have the A/V port register (video_gw_has_av)? And set it (VID_AV_*). Board side.
+bool video_gateware_av(void);
+bool video_set_av_gateware(int mode);
+// T259 D32: does the gateware have the colour setting (video_gw_has_av_colour)? And set it (VID_AVCOL_*). Board side.
+bool video_gateware_av_colour(void);
+bool video_set_av_colour_gateware(int col);
+// T259 P7: the menu is shown / hidden: sets the menu bit of the A/V register when the gateware has it (video_gateware_av), else nothing. Board side.
+void video_set_av_menu(bool menu);
+// T259 D25: the core's shown picture is the pixel layer's (RGB565): the A/V port shows it as HDMI does. Board side; kept for the next write without the register.
+void video_set_av_layer(bool layer);
 // Board side (D11b): a signature of the screen that is attached. False: nothing is attached (hot-plug low); then *sig is not touched. The
 // signature is made of the base block's checksum and extension count, read without the rest of the EDID.
 bool video_edid_sig(uint32_t *sig);

@@ -18,7 +18,7 @@
 
 #include <stdint.h>
 
-// The layout resolution is a build choice (-DUI_RES=n, host-app/target/u64ii/riscv/hostapp/Makefile; T101 5.x):
+// The layout resolution is a build choice (-DUI_RES=n on the compiler line of the app, default 0; T101 5.x):
 //   0  960 x 540 at scale 2: the whole 1920 x 1080 output (today's default)
 //   1  960 x 540 at scale 1: every UI pixel is one output pixel, the picture centred (a quarter of the screen)
 // pix_layer.v takes W <= 960 (its line buffer is 2 x 1024 pixels), so a canvas wider than 960 does not exist at scale 1.
@@ -74,7 +74,8 @@ bool trx_lv_show_picture(const uint16_t *fb);
 // one the user feels. Does nothing when the layer was taken away or suspended.
 void trx_lv_refresh_now(void);
 
-// UI task: global alpha of the layer (255 opaque .. 0 invisible), written now.
+// UI task: global alpha of the layer (255 opaque .. 0 invisible), written now when the layer is up, else with the first picture.
+// The layer going off (close, yield, suspend) sets it back to 255.
 // False when the layer was taken away.
 bool trx_lv_set_alpha(uint8_t alpha);
 

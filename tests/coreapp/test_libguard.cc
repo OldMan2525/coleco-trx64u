@@ -3,9 +3,12 @@
 // never finished skip them. The counter is one key of the profile's boot.cfg, written only when its value changes. The file system is the
 // board's flash guard over a map: a write the CoreFs would refuse is refused here too, so the paths the guard uses are the allowed ones.
 #include <string>
+#include <fstream>
+#include <sstream>
 #include "check.h"
 #include "fakes.h"
 #include "libguard.h"
+#include "bootcfg.h"
 #include "board.h"
 
 struct FlashFs : FakeFs {
@@ -18,7 +21,7 @@ struct FlashFs : FakeFs {
     }
 };
 
-static const char *MONO = FS_FLASH_BOOT_MONOLITH, *MC = FS_FLASH_BOOT_MULTICORE;
+static const char *MONO = "/flash/trx64u/boot.cfg", *MC = FS_FLASH_BOOT_MULTICORE;
 
 static bool has_attempt(FlashFs &fs, const char *path)
 {
@@ -27,8 +30,21 @@ static bool has_attempt(FlashFs &fs, const char *path)
 
 int main()
 {
-    CHECK_STR(MONO, "/flash/trx64u/boot.cfg");
+    CHECK(fs_flash_set_exceptions(MONO, 0));                            // what board_set_core registers for the core "trx64u"
     CHECK_STR(MC, "/Flash/boot.cfg");
+    // ---- the monolith with no valid core id: no file at all, the counter lives in memory and the flash is never written
+    {
+        FlashFs fs;
+        LibGuard g(&fs, "");
+        LibGuardPlan p;
+        g.begin(false, &p);
+        CHECK_EQ(p.skip, LIBSKIP_NONE); CHECK_STR(p.why, "");
+        g.arm(&p);
+        CHECK(p.armed); CHECK(g.finished()); CHECK_EQ(fs.writes, 0);
+        LibGuard g2(&fs, "");
+        g2.begin(true, &p);
+        CHECK_EQ(p.skip, LIBSKIP_KEY); CHECK_EQ(fs.writes, 0);
+    }
     for (const char *path : { MONO, MC }) {
         // ---- an undisturbed start: the counter is set before the libraries and cleared after the start; two writes, no more
         {
@@ -110,6 +126,22 @@ int main()
             CHECK(fs.text(path) == before); CHECK_EQ(fs.writes, 0);
             CHECK(g.finished()); CHECK_EQ(fs.writes, 0);
         }
+        // ---- review 2026-11-28: a boot.cfg above 8 KiB (the host writes up to BOOT_TEXT_MAX) is read whole: FsIf::load fails for a file that does not fit the buffer
+        {
+            FlashFs fs;
+            std::string big = "countdown=7\ncore=/usb1/a.cor|Alpha|aa|1234\n";
+            while (big.size() < 8300) {
+                big += "# " + std::string(200, 'x') + "\n";
+            }
+            CHECK(big.size() > 8192 && big.size() < BOOT_TEXT_MAX);
+            fs.put_text(path, big);
+            LibGuard g(&fs, path);
+            LibGuardPlan p;
+            g.begin(false, &p);
+            g.arm(&p);
+            CHECK(p.armed && !strstr(p.why, "could not read"));
+            CHECK(fs.text(path).find("core=/usb1/a.cor|Alpha|aa|1234") != std::string::npos);
+        }
         // ---- a medium that does not take the write: unguarded, said, the start goes on
         {
             FlashFs fs;
@@ -162,6 +194,21 @@ int main()
         g2.begin(false, &p);
         g2.arm(&p);
         CHECK(!p.armed); CHECK_EQ(fs.refused_writes, 2);
+    }
+    // ---- the board's start (run.cc BoardUi, Kawari report 2026-11-30): the user's way back from the ROM dialog clears the counter before it leaves
+    // (it stayed at 1 and every later start skipped the libraries), and a start message of a skipped start names the skip
+    {
+        std::ifstream f(std::string(COREAPP_DIR) + "/src/run.cc");
+        CHECK(f.good());
+        std::stringstream ss;
+        ss << f.rdbuf();
+        std::string src = ss.str();
+        size_t ui = src.find("class BoardUi : public BootUi");
+        size_t end = src.find("};", ui);
+        size_t left = src.find("lib_board_left();", ui), back = src.find("return hw_return_to_host(msg, n);", ui);
+        CHECK(ui != std::string::npos && left < back && back < end);
+        size_t skip = src.find("lib_board_skipped()", ui), shown = src.find("ui_message(title, text, bad);", ui);
+        CHECK(skip < shown && shown < end);
     }
     DONE("test_libguard");
 }

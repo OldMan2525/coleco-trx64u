@@ -27,7 +27,7 @@ for a in "$@"; do
 done
 
 # what the stage reads: the application trees and Gideon's software (LVGL, FatFS), every bench and its helpers
-specs=(coreapp app apps host-app vendor/gideon/software vendor/gideon/tools cores/apple2/rtl/roms
+specs=(coreapp app apps host-app host/app vendor/gideon/software vendor/gideon/tools
        tests tools/zx_snap.py tools/zx_asm.py tools/gen_xexboot.sh tools/64tass.sh tools/check_app_size.py tools/u2a_pack.py
        tools/cor_pack.py tools/trx_pkg.py tools/txu_pack.py tools/pack_txu_mc.sh tools/descrec.py tools/exfat_check.py tools/gen_cfw_icons.py
        tools/core_logos/firmware cores/c64u/logo tools/core_logos/trx64 ci/apptests.sh ci/render.sh)
@@ -81,7 +81,7 @@ elif command -v c++ >/dev/null 2>&1 && [ -d "$app/software/lvgl/src" ]; then
   export TRX_LVGL_CACHE="${CI_TRXAPPS_CACHE:-/cache/trxapps}/lvgl"
   export CONTROLS_CACHE="${CONTROLS_CACHE:-${CI_APPTESTS_OK:-/cache/multicore/apptests-ok}/controls}"
   part render-view nice -n 15 "$ROOT/tests/view/run.sh" "$W_OUT/view"
-  part render-coreapp nice -n 15 "$ROOT/tests/coreapp/render/run.sh" "$W_OUT/coreapp"
+  part render-coreapp env RENDER_CORE=shared nice -n 15 "$ROOT/tests/coreapp/render/run.sh" "$W_OUT/coreapp"   # T239.5 D13: each moved core's build runs in its lane (ci/lane.sh ui)
   part render-hostapp nice -n 15 "$ROOT/tests/hostapp/render/run.sh" "$W_OUT/hostapp"
 else
   echo "render benches SKIPPED: no c++ or no vendor/gideon/software/lvgl in this checkout"

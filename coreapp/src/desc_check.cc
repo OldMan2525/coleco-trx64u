@@ -1,5 +1,5 @@
 #include "desc_check.h"
-#include "pad.h"
+#include "pad_api.h"
 #include "bindcheck.h"
 #include <string.h>
 #include <strings.h>
@@ -8,9 +8,18 @@
 #include "settings.h"
 #include "ops_glue.h"
 #include "libfmt.h"
+#include "baseset.h"
 #include "picture.h"
 #include "engines.h"
 #include "mediamounts.h"
+
+// T272: the width's factor for the descriptor's pixel aspect at its scale (video.cc width_factor's rule); the scale for a square pixel
+static int aspect_wf(const VideoDesc &v)
+{
+    if (!v.aspect_x || !v.aspect_y) return v.scale;
+    const int sx = (2 * v.scale * v.aspect_x + v.aspect_y) / (2 * v.aspect_y);
+    return sx < 1 ? 1 : sx;
+}
 
 static bool text(const char *s) { return s && s[0]; }
 
@@ -138,7 +147,7 @@ static const char *check_engines(const CoreDesc *d, const OpRegistry &reg)
     }
     if (d->mount_slots) {                                           // T180 D2, D5: the slots are keys of the .cfg ("Mount <name>=<spec>")
         const MountSlots &m = *d->mount_slots;
-        if (m.n < 1 || m.n > MOUNT_SLOTS_MAX || !m.names || !m.spec || !m.mount || !m.eject) {
+        if (m.n < 1 || m.n > MOUNT_SLOTS_MAX || !m.names || (!d->hooks_lib && (!m.spec || !m.mount || !m.eject))) {      // a hooks library's three functions come with hooks_bind
             return "mount_slots: 1..8 slots with names and the three operations (spec, mount, eject) are needed";
         }
         if ((d->window_media ? d->window_media->nslots : 0) + (d->sector_media ? d->sector_media->nunits : 0) + m.n > Settings::MOUNT_MAX) {
@@ -163,9 +172,13 @@ static const char *check_engines(const CoreDesc *d, const OpRegistry &reg)
     if (d->mouse) {
         const MouseSinkSpec &m = *d->mouse;
         if (m.kind != MOUSE_COUNTERS && m.kind != MOUSE_POT1351) return "mouse: an unknown backend";
-        if (m.kind == MOUSE_POT1351) return check_ranges(d);         // the 1351 uses no register of the core
-        if (m.clamp < 1 || m.step < 1 || m.step > 127 || m.interval_ms < 1) return "mouse: a clamp, a step of 1..127 and an interval are needed";
-        if (m.reg_dx >= REG_LIMIT || m.reg_dy >= REG_LIMIT || m.reg_btn >= REG_LIMIT) return "mouse: a register outside the register block";
+        if (m.kind == MOUSE_POT1351) {                                 // T269 D4: the 1351 names the core's POT_X1, POT_Y1 and POT_MODE, or no register (the board's own pot lines)
+            if (m.reg_dx >= REG_LIMIT || m.reg_dy >= REG_LIMIT || m.reg_btn >= REG_LIMIT) return "mouse: a register outside the register block";
+            if ((m.reg_dx || m.reg_dy || m.reg_btn) && !(m.reg_dx && m.reg_dy && m.reg_btn)) return "mouse: a 1351 names its three registers or none";
+        } else {
+            if (m.clamp < 1 || m.step < 1 || m.step > 127 || m.interval_ms < 1) return "mouse: a clamp, a step of 1..127 and an interval are needed";
+            if (m.reg_dx >= REG_LIMIT || m.reg_dy >= REG_LIMIT || m.reg_btn >= REG_LIMIT) return "mouse: a register outside the register block";
+        }
     }
     if (d->pad) {
         const PadSpec &p = *d->pad;
@@ -229,7 +242,7 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
     if (!text(d->folder)) return "folder (roms/<folder>) is missing";
     if (!text(d->store)) return "store (the [section] of the .cfg) is missing";
     if (d->min_contract < 1) return "min_contract must be 1 or more";
-    if (!d->init || !d->release) return "init and release: the control hooks are missing";
+    if ((!d->init || !d->release) && !d->hooks_lib) return "init and release: the control hooks are missing";      // a hooks library's come with hooks_bind (hookhost.h)
     if (!d->reset_ms) return "reset_ms: how long a reset is held is missing";
     if (d->video.w == 0) {
         // T104.2 D5: the core draws its own picture; nothing of the video service applies, and a half-filled descriptor is a mistake
@@ -240,7 +253,7 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
     } else {
         if (d->video.scale < 1 || d->video.scale > 3) return "video.scale must be 1, 2 or 3";
         if (!d->video.h || d->video.nbuf < 2) return "video: size and at least two buffers";
-        if (d->video.x0 < 0 || d->video.y0 < 0 || d->video.x0 + (int)(d->video.w * d->video.scale) > 1920 ||
+        if (d->video.x0 < 0 || d->video.y0 < 0 || d->video.x0 + (int)(d->video.w * aspect_wf(d->video)) > 1920 ||
             d->video.y0 + (int)(d->video.h * d->video.scale) > 1080) {
             return "video: the layer does not fit on 1920 x 1080";
         }
@@ -261,6 +274,16 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
     if (d->nroms < 0 || d->nroms > ROMS_MAX || (d->nroms && !d->roms)) return fail("roms: %d listed, the scan's result arrays take ROMS_MAX (%d)", d->nroms, ROMS_MAX);
     for (int i = 0; i < d->nroms; i++) {
         const RomSpec &r = d->roms[i];
+        if (r.into) {                                   // T258: a part of another ROM's image: put with that image, never by itself
+            if (!text(r.role) || !text(r.names[0]) || !r.sizes[0] || r.sizes[1] || r.put_op || r.required || r.set || r.check) return fail("roms: part \"%s\" needs a role, a name and exactly one size, and has no put operation, set, check function or required flag", r.role ? r.role : "?");
+            if (r.into > d->nroms || r.into > i || d->roms[r.into - 1].into || !d->roms[r.into - 1].sizes[0] || d->roms[r.into - 1].sizes[1]) return fail("roms: part \"%s\" goes into spec %d, which is not an image of one size that comes before the part in the list", r.role, (int)r.into);
+            if ((uint64_t)r.at + r.sizes[0] > d->roms[r.into - 1].sizes[0]) return fail("roms: part \"%s\" ends beyond its image", r.role);
+            for (int j = 0; j < i; j++) {
+                const RomSpec &q = d->roms[j];
+                if (q.into == r.into && r.at < q.at + q.sizes[0] && q.at < r.at + r.sizes[0]) return fail("roms: parts \"%s\" and \"%s\" overlap", q.role, r.role);
+            }
+            continue;
+        }
         if (!text(r.role) || !text(r.names[0]) || !r.sizes[0] || !text(r.put_op)) return "roms: role, a name, a size and put are needed";
         const OpDef *o = reg.find_op(r.put_op);
         if (!o) return fail("roms: \"%s\" is put by operation \"%s\", which no contributor registered", r.role, r.put_op);
@@ -272,7 +295,7 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
         const ReportReg &r = d->report_regs[i];
         if (!text(r.name)) return "report_regs: every register needs a name";
         if (r.bytes != 1 && r.bytes != 2 && r.bytes != 4) return fail("report_regs: \"%s\" is %u bytes wide (1, 2 or 4)", r.name, (unsigned)r.bytes);
-        if ((uint32_t)r.reg + r.bytes > 0x1000) return fail("report_regs: \"%s\" lies outside the register page", r.name);
+        if ((uint32_t)r.reg + r.bytes > 0x10000) return fail("report_regs: \"%s\" lies outside the 64 KiB register window", r.name);   // T257 D6: every page of the window (the C128's is E)
     }
     if (d->nsettings > SETTINGS_MAX - 1) return "settings: too many - the application adds Picture and the libraries add theirs (SETTINGS_MAX)";
     for (int i = 0; i < d->nsettings; i++) {
@@ -312,8 +335,15 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
         for (int j = 0; j < i; j++) {
             if (!strcasecmp(d->settings[j].key, s.key)) return "settings: two items with the same key";
         }
-        if (!strcasecmp(s.key, PICTURE_KEY) || !strcasecmp(s.key, SCALE_KEY) || !strcasecmp(s.key, SMOOTH_KEY) || !strcasecmp(s.key, FOLLOW_KEY)) return "settings: the keys Picture, Scale, Smoothing and Frame follow belong to the application";
-        if (s.apply && (!strcmp(s.apply, PICTURE_OP) || !strcmp(s.apply, SCALE_OP) || !strcmp(s.apply, SMOOTH_OP) || !strcmp(s.apply, FOLLOW_OP))) return "settings: the operations picture.apply, scale.apply, smooth.apply and follow.apply belong to the application's own Picture, Scale, Smoothing and Frame follow rows";
+        for (int k = 0; k < baseset_count(); k++) {
+            if (!strcasecmp(s.key, baseset_key(k))) {
+                // the one exception: a core whose own operations scale its mouse keeps its two rows (mouse_api.h); baseset_extend does not add them again. Each key with its own operation only.
+                bool own = s.apply && ((!strcasecmp(s.key, "Mouse Sensitivity") && !strcmp(s.apply, "mouse.sens")) || (!strcasecmp(s.key, "Mouse Acceleration") && !strcmp(s.apply, "mouse.accel")));
+                if (!own) return "settings: the look, joystick and mouse keys of baseset.h belong to the application";
+            }
+        }
+        if (!strcasecmp(s.key, PICTURE_KEY) || !strcasecmp(s.key, SCALE_KEY) || !strcasecmp(s.key, SMOOTH_KEY) || !strcasecmp(s.key, FOLLOW_KEY) || !strcasecmp(s.key, ANALOG_KEY) || !strcasecmp(s.key, AVCOL_KEY)) return "settings: the keys Picture, Analog, A/V colour, Scale, Smoothing and Frame follow belong to the application";
+        if (s.apply && (!strcmp(s.apply, PICTURE_OP) || !strcmp(s.apply, SCALE_OP) || !strcmp(s.apply, SMOOTH_OP) || !strcmp(s.apply, FOLLOW_OP) || !strcmp(s.apply, ANALOG_OP) || !strcmp(s.apply, AVCOL_OP))) return "settings: the operations picture.apply, analog.apply, avcolour.apply, scale.apply, smooth.apply and follow.apply belong to the application's own Picture, Analog, Scale, Smoothing and Frame follow rows";
     }
     for (int i = 0; i < d->ntasks; i++) {
         if (!text(d->tasks[i].label) || !text(d->tasks[i].op)) return "tasks: label and op";
@@ -332,6 +362,9 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
         }
         if (tk.pick_dir && !text(tk.ask)) {
             return fail("tasks: \"%s\" picks a folder for a name it does not ask", tk.label);
+        }
+        if (tk.job && (tk.pick_dir || tk.hotkey)) {
+            return fail("tasks: \"%s\" is a job (a stepped operation with the progress line): it has no hotkey and no folder to pick (that task is stepped already)", tk.label);
         }
     }
     for (int i = 0; i < d->nfiletypes; i++) {

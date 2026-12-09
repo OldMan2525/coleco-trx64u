@@ -37,7 +37,7 @@ contract (`contract`), the key of the host bitstream (`host <key>`) and the vers
 3. Select the `.cor` or `.cfw`. The right panel shows the manifest of the file (5.3).
 4. Press **A**.
 
-3.3.2 The host checks the bundle (SHA-256 and host contract). The note line reads `<name> is in the boot menu`. The menu holds up to 16
+3.3.2 The host checks the bundle (SHA-256 and host contract). The note line reads `<name> is in the boot menu`. The menu holds up to 32
 entries.
 
 3.3.3 The host refuses a bundle that is built for another host contract or routed against another host. The note line says why (5.4.5).
@@ -45,7 +45,7 @@ The file cannot be added. Use the `.cor` files of the release that you installed
 
 ## 3.4 Set the default and the delay
 
-3.4.1 Press **F5**. Select the entry that should start by itself. Press **D** (6.2).
+3.4.1 Press **F5**. Select the entry that should start by itself. Press **A** (6.2).
 
 3.4.2 To start the default without the menu at power-on, keep direct boot `on` (8.2). To show the menu first and start the default after a
 countdown, set direct boot `off` and the autostart on (8.3).
@@ -81,6 +81,6 @@ of `trx64u` has the row `Analog video mode`. With every other core the analogue 
 3.7.1 In the menu of a core on the common application: **F8** System (on the C64 keyboard **SHIFT** + **F7**), `Return to host menu`. No power
 cycle is needed. The core first writes its media back; a medium that cannot be written back keeps the core. The entry is there only when the core application finds the ICAP loader of the host (the board has the loader for it). If it is not on the System page, use 3.7.2.
 
-3.7.2 A core without this entry (the TRX64 cores `trx64u` and `trx64g`): switch the power off and on (11.2.4). Hold **C=** to get the menu.
+3.7.2 A core without this entry (the TRX64 cores `trx64u` and `trx64uk`): switch the power off and on (11.2.4). Hold **C=** to get the menu.
 
 3.7.3 A full firmware (`.cfw`) replaces the host until the next power cycle (13.2).

@@ -18,6 +18,9 @@ git clone -q "$SRC" "$W/repo" 2>/dev/null
 for d in ci tests; do rm -rf "${W:?}/repo/$d"; cp -R "$SRC/$d" "$W/repo/$d"; done
 R="$W/repo"
 G() { git -C "$R" -c user.name=t -c user.email=t@t "$@"; }
+# T239.3 D61: a core that moved to its own app is no group of tests/coreapp/cores.txt any more, and the file lists none (the last three, apple2, c64scpu and snes, have moved): the group checks below run on two groups
+# the scratch repository gets for itself, `demo` and `demo2` (files coreapp/cores/demo.cc and demo2.cc that no real tree has)
+printf 'demo: demo.cc\ndemo2: demo2.cc\n' >> "$R/tests/coreapp/cores.txt"; echo 'int demo_core;' > "$R/coreapp/cores/demo.cc"; echo 'int demo2_core;' > "$R/coreapp/cores/demo2.cc"
 G add -A; G commit -q --allow-empty -m scratch
 K() { ( cd "$R" && ci/apptests.sh --key "$1" 2>/dev/null ); }
 
@@ -38,15 +41,15 @@ echo "ok   key: tests/coreapp moves coreapp, not hostapp"
 G checkout -q tests/coreapp/run.sh
 
 # (1b) T174 D3: the core application tests are one suite per group - a change to one core's file moves that core's key and `cross`, no other group's
-a0="$(K coreapp:amiga)"; v0="$(K coreapp:vc20)"; x0="$(K coreapp:cross)"; sh0="$(K coreapp)"
-echo "int x_$RANDOM;" >> "$R/coreapp/cores/vc20.cc"
-[ "$(K coreapp:vc20)" != "$v0" ] || fail "a changed vc20.cc did not move the coreapp:vc20 key"
-[ "$(K coreapp:cross)" != "$x0" ] || fail "a changed vc20.cc did not move the coreapp:cross key (its units link every core)"
-[ "$(K coreapp:amiga)" = "$a0" ] || fail "a changed vc20.cc moved the coreapp:amiga key"
-[ "$(K coreapp)" = "$sh0" ] || fail "a changed vc20.cc moved the shared coreapp key"
-G checkout -q coreapp/cores/vc20.cc
+a0="$(K coreapp:demo2)"; v0="$(K coreapp:demo)"; x0="$(K coreapp:cross)"; sh0="$(K coreapp)"
+echo "int x_$RANDOM;" >> "$R/coreapp/cores/demo.cc"
+[ "$(K coreapp:demo)" != "$v0" ] || fail "a changed demo.cc did not move the coreapp:demo key"
+[ "$(K coreapp:cross)" != "$x0" ] || fail "a changed demo.cc did not move the coreapp:cross key (its units link every core)"
+[ "$(K coreapp:demo2)" = "$a0" ] || fail "a changed demo.cc moved the coreapp:demo2 key"
+[ "$(K coreapp)" = "$sh0" ] || fail "a changed demo.cc moved the shared coreapp key"
+G checkout -q coreapp/cores/demo.cc
 echo "int x_$RANDOM;" >> "$R/coreapp/src/ops.cc"
-for pair in "coreapp=$sh0" "coreapp:cross=$x0" "coreapp:vc20=$v0" "coreapp:amiga=$a0"; do
+for pair in "coreapp=$sh0" "coreapp:cross=$x0" "coreapp:demo=$v0" "coreapp:demo2=$a0"; do
   [ "$(K "${pair%%=*}")" != "${pair#*=}" ] || fail "a shared source (coreapp/src/ops.cc) did not move ${pair%%=*}"
 done
 G checkout -q coreapp/src/ops.cc
@@ -54,16 +57,16 @@ G checkout -q coreapp/src/ops.cc
 sed -i.bak '/core_excl "\${1#coreapp:}"/s/; core_excl "[^"]*"//' "$R/ci/apptests.sh"
 cmp -s "$R/ci/apptests.sh" "$R/ci/apptests.sh.bak" && fail "control: the sed changed nothing"
 rm -f "$R/ci/apptests.sh.bak"
-a1="$(K coreapp:amiga)"; echo "int x_$RANDOM;" >> "$R/coreapp/cores/vc20.cc"
-[ "$(K coreapp:amiga)" != "$a1" ] || fail "control: without the exclusions a vc20 change still left coreapp:amiga alone, the check cannot tell"
-G checkout -q coreapp/cores/vc20.cc ci/apptests.sh
+a1="$(K coreapp:demo2)"; echo "int x_$RANDOM;" >> "$R/coreapp/cores/demo.cc"
+[ "$(K coreapp:demo2)" != "$a1" ] || fail "control: without the exclusions a demo change still left coreapp:demo2 alone, the check cannot tell"
+G checkout -q coreapp/cores/demo.cc ci/apptests.sh
 # the harness is in a suite key by CC_KEY_VERSION: a comment-only edit of tests/ctlcache.sh moves nothing, a raised number moves every suite
 echo "# a comment $RANDOM" >> "$R/tests/ctlcache.sh"
-[ "$(K coreapp:vc20)" = "$v0" ] && [ "$(K hostapp)" = "$h0" ] || fail "a comment-only edit of tests/ctlcache.sh moved a suite key"
+[ "$(K coreapp:demo)" = "$v0" ] && [ "$(K hostapp)" = "$h0" ] || fail "a comment-only edit of tests/ctlcache.sh moved a suite key"
 sed -i.bak 's/^CC_KEY_VERSION=\([0-9]*\)/CC_KEY_VERSION=9\1/' "$R/tests/ctlcache.sh"; rm -f "$R/tests/ctlcache.sh.bak"
-[ "$(K coreapp:vc20)" != "$v0" ] && [ "$(K hostapp)" != "$h0" ] || fail "control: a raised CC_KEY_VERSION did not move the suite keys"
+[ "$(K coreapp:demo)" != "$v0" ] && [ "$(K hostapp)" != "$h0" ] || fail "control: a raised CC_KEY_VERSION did not move the suite keys"
 G checkout -q tests/ctlcache.sh
-echo "ok   groups: a core's file moves that core's suite and cross; a shared source moves all; control: whole-tree keys would move amiga"
+echo "ok   groups: a core's file moves that core's suite and cross; a shared source moves all; control: whole-tree keys would move demo2"
 
 # (2) markers, with stub suites
 export CI_APPTESTS_OK="$W/ok"
@@ -110,6 +113,28 @@ G checkout -q coreapp/src/desc.h
 python3 "$R/ci/plan.py" fundamental apptests | grep -qx 'cores/common' && fail "a [benches] path leaked into the apptests list"
 python3 "$R/ci/plan.py" fundamental benches | grep -qx 'app/view' || fail "an [all] path is missing from the benches list"
 echo "ok   fundamental: one list in ci/fundamental.txt, [all] + [apptests] escalate, a plain change stays fast"
+
+# (2c) T239.1: a CI checkout is shallow (depth 1: no origin/integration, no HEAD~1). The base comes from the plan's plan.json (fetched when missing); without
+# any base nothing counts as untouched and every suite is planned. Control: the same checkout with a base from the plan sees the touched suite only.
+echo "int x_$RANDOM;" >> "$R/coreapp/src/ops.cc"; G add -A; G commit -q -m touch_coreapp
+S="$W/shallow"; git clone -q --depth 1 --no-local "file://$R" "$S" 2>/dev/null
+git -C "$S" update-ref -d refs/remotes/origin/integration 2>/dev/null || true
+git -C "$S" rev-parse -q --verify HEAD~1 >/dev/null 2>&1 && fail "scenario error: the shallow checkout has a HEAD~1"
+HO="$W/handoff"; mkdir -p "$HO"; rm -f "$HO/plan.json"
+o="$( cd "$S" && CI_HANDOFF="$HO" CI_BRANCH=feature/x ci/apptests.sh --plan hostapp 2>&1 )" || true
+echo "$o" | grep -q "NO DIFF BASE" || fail "a shallow checkout without a base did not say NO DIFF BASE: $o"
+echo "$o" | grep -q "apptests plan (tier integration" || fail "no base: the tier did not become integration: $o"
+echo "$o" | grep -q "not touched by this branch" && fail "no base: a suite was skipped as untouched"
+printf '{"version":1,"base":{"commit":"%s","source":"test"}}\n' "$b0" > "$HO/plan.json"
+o="$( cd "$S" && CI_HANDOFF="$HO" CI_BRANCH=feature/x ci/apptests.sh --plan hostapp 2>&1 )" || true
+echo "$o" | grep -q "base ${b0:0:8} from the plan" || fail "the plan's base was not used in a shallow checkout: $o"
+echo "$o" | grep -q "tier auto -> fast, scoped" || fail "plan base: the branch was not scoped: $o"
+echo "$o" | grep -qE "hostapp\[[1-9][0-9]* files\]" || fail "plan base: hostapp counts no touched file: $o"
+printf '{"version":1,"base":{"commit":"none","source":"test"}}\n' > "$HO/plan.json"
+o="$( cd "$S" && CI_HANDOFF="$HO" CI_BRANCH=feature/x ci/apptests.sh --plan hostapp 2>&1 )" || true
+echo "$o" | grep -q "NO DIFF BASE" || fail "base none in the plan did not fall to every-suite-runs: $o"
+echo "ok   base: shallow checkout takes the plan's base and sees the touched suite; no base -> every suite runs, never skipped"
+G reset -q --hard HEAD~1
 
 # (3) parallel controls
 par() {   # par JOBS FAILAT N -> prints the output of N fake controls

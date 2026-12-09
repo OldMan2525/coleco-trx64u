@@ -255,7 +255,9 @@ module layer2_cpc #(
     output wire win_port_rom,
     output wire win_port_use,
     output wire [7:0] win_port_wdata,
-    output wire win_port_we
+    output wire win_port_we,
+    // T259 D30, the large core's flat build only (layer2_extra, mono/core.toml): the Gate Array's measured rate, the standard of the A/V port's scan-out of the frame buffer (hdmi_out.v)
+    output wire av_v60
 );
 
     // Freeze (T92 D12, T83 Q6 as changed, T85): the contract's machine pause stops the whole machine at once (cpc_core). The application's C64_STOP
@@ -263,6 +265,7 @@ module layer2_cpc #(
     // (a System Mode switch) and machine_ctl[1] (the JTAG CPU pause) hold the machine as well. c64_halted answers when the machine is held and
     // the window, the tape's and the FDC's line transactions and the frame writer have nothing on their way.
     wire z_running, z_drv_led;
+    wire        av_hs, av_vs;
     cpc_core #(.ID_TRX2(0)) cpc (
         .sys_clk(sys_clk), .sys_rst(sys_rst), .cpu_clk(cpu_clk), .mclk(mclk), .ui_clk(ui_clk), .ui_rst(ui_rst),
         .reset_req(core_reset_req), .halt_req(c64_halt_req | mc_halt_s[1] | machine_ctl[1]), .halted(c64_halted), .running(z_running), .drv_led(z_drv_led),
@@ -279,7 +282,18 @@ module layer2_cpc #(
         .dbg_re(dbg_re && dbg_trx_sel), .dbg_addr(dbg_addr[11:0]), .j_rdata(trx_j_rdata), .j_rvalid(trx_j_rvalid),
         .e_addr(e_addr), .e_cmd(e_cmd), .e_en(e_en), .e_rdy(e_rdy), .e_wdf_data(e_wdf_data), .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren),
         .c_addr(c_addr), .c_cmd(c_cmd), .c_en(c_en), .c_rdy(c_rdy), .c_wdf_data(c_wdf_data), .c_wdf_mask(c_wdf_mask), .c_wdf_wren(c_wdf_wren),
-        .c_rd_data(c_rd_data), .c_rd_valid(c_rd_valid));
+        .c_rd_data(c_rd_data), .c_rd_valid(c_rd_valid),
+        .av_hs(av_hs), .av_vs(av_vs));
+    // T259 D30 (D8): the A/V standard is the Gate Array's rate: the line syncs counted between two rising edges of the vertical sync, fewer than 288 = 60 Hz
+    // (NTSC), else 50 Hz (PAL). Quasi-static; hdmi_out.v takes it as the scan-out's standard.
+    reg        hs_d = 1'b0, vs_d = 1'b0, v60 = 1'b0;
+    reg  [9:0] ln = 10'd0;
+    always @(posedge sys_clk) begin
+        hs_d <= av_hs; vs_d <= av_vs;
+        if (av_vs && !vs_d) begin v60 <= ln < 10'd288; ln <= 10'd0; end
+        else if (av_hs && !hs_d && ln != 10'h3FF) ln <= ln + 10'd1;
+    end
+    assign av_v60 = v60;
     assign c64_leds = {4'b0000, z_running};
 
     // the 1541 and the serial bus do not exist here: the windows of the application answer at once with 0

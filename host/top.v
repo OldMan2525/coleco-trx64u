@@ -112,7 +112,10 @@ module top #(
     output wire [0:0]  ddr2_ck_p, ddr2_ck_n, ddr2_cke, ddr2_cs_n, ddr2_odt,
     output wire [1:0]  ddr2_dm,
     output wire        BLING_LED,           // keyboard LEDs, WS2812 chain
-    output wire        LED_DATA, LED_CLOCK  // case LED strip, WS2812 or APA102
+    output wire        LED_DATA, LED_CLOCK, // case LED strip, WS2812 or APA102
+    // T265 P4, T259 P5: the A/V port's THS8136 DAC, RGB or S-Video and composite out of the host (hdmi_out's av_rgb). Three 8 bit words, MSB first, names map (T259 5)
+    output wire [9:2]  AVID_R, AVID_G, AVID_B,
+    output wire        AVID_CLK, AVID_SYNCn, AVID_FB
 );
     // T79 effective decouple (sys_clk): the JTAG bit (dc_jtag, declared below) or the app's request
     // (ultimate_sys 0x10060620 bit 0, cpu_clk, 2-FF synchronised). Every user below uses this one.
@@ -644,6 +647,32 @@ module top #(
     wire        drv_io_rd, drv_io_wr, drv_io_ack, drv_io_nc, gcr_io_rd, gcr_io_wr, gcr_io_ack, gcr_io_nc;
     wire [23:0] drv_io_addr, gcr_io_addr;
     wire  [7:0] drv_io_wdata, drv_io_rdata, gcr_io_wdata, gcr_io_rdata;
+    // T283 D4 (host timing must not depend on where the partition pins land; last green host, 2026-12-01:
+    // ult/i_cpu/i_dmem/addr_i_reg[14] -> l2/drva/i_drive/i_regs/io_resp_reg[data][0]/R, 8 levels, 7.45 of
+    // 9.13 ns route, WNS +0.065 ns on cpu_mmcm): ultimate_sys' region decode of the RISC-V address left
+    // the host combinationally into the core's registers. The request of the acked io buses (drv_io, gcr_io;
+    // the master, bus_converter.vhd io_access, waits for ack) is registered here, on the host side of the
+    // edge, and the response (data + ack + nc together) after the edge (below, next to the decoupler's
+    // gating): the access takes two clocks longer, the ack still ends it. cw_* had its request register
+    // since T79.1 and gets the response register here.
+    wire        drv_io_rd_u, drv_io_wr_u, gcr_io_rd_u, gcr_io_wr_u;
+    wire [23:0] drv_io_addr_u, gcr_io_addr_u;
+    wire  [7:0] drv_io_wdata_u, gcr_io_wdata_u;
+    reg         drv_io_rd_q = 1'b0, drv_io_wr_q = 1'b0, gcr_io_rd_q = 1'b0, gcr_io_wr_q = 1'b0;
+    reg  [23:0] drv_io_addr_q = 24'd0, gcr_io_addr_q = 24'd0;
+    reg   [7:0] drv_io_wdata_q = 8'd0, gcr_io_wdata_q = 8'd0;
+    always @(posedge cpu_clk) begin
+        // the strobes are held off while the core is decoupled (dc_cpu, the decoupler's level in cpu_clk):
+        // no access is started into a core that is being swapped; address and data are payload, not gated
+        drv_io_rd_q <= drv_io_rd_u & ~dc_cpu; drv_io_wr_q <= drv_io_wr_u & ~dc_cpu;
+        gcr_io_rd_q <= gcr_io_rd_u & ~dc_cpu; gcr_io_wr_q <= gcr_io_wr_u & ~dc_cpu;
+        drv_io_addr_q <= drv_io_addr_u; drv_io_wdata_q <= drv_io_wdata_u;
+        gcr_io_addr_q <= gcr_io_addr_u; gcr_io_wdata_q <= gcr_io_wdata_u;
+    end
+    assign drv_io_rd = drv_io_rd_q;   assign drv_io_wr = drv_io_wr_q;
+    assign gcr_io_rd = gcr_io_rd_q;   assign gcr_io_wr = gcr_io_wr_q;
+    assign drv_io_addr = drv_io_addr_q; assign drv_io_wdata = drv_io_wdata_q;
+    assign gcr_io_addr = gcr_io_addr_q; assign gcr_io_wdata = gcr_io_wdata_q;
     wire  [7:0] snp_tag, snp_rack_tag, snp_dack_tag;
     wire        snp_req, snp_rwn, snp_rack;
     wire [25:0] snp_addr;
@@ -723,9 +752,9 @@ module top #(
         .rv_tap(rv_tap),
         .tick_16MHz_o(drv_t16), .tick_4MHz_o(drv_t4), .tick_1kHz_o(drv_t1k),
         .c64_stop_o(drv_c64_stop), .c64_reset_n_o(drv_c64_rst_n),
-        .drv_io_read(drv_io_rd), .drv_io_write(drv_io_wr), .drv_io_addr(drv_io_addr), .drv_io_wdata(drv_io_wdata),
+        .drv_io_read(drv_io_rd_u), .drv_io_write(drv_io_wr_u), .drv_io_addr(drv_io_addr_u), .drv_io_wdata(drv_io_wdata_u),
         .drv_io_rdata(drv_io_rdata), .drv_io_ack(drv_io_ack), .drv_io_nc(drv_io_nc),
-        .gcr_io_read(gcr_io_rd), .gcr_io_write(gcr_io_wr), .gcr_io_addr(gcr_io_addr), .gcr_io_wdata(gcr_io_wdata),
+        .gcr_io_read(gcr_io_rd_u), .gcr_io_write(gcr_io_wr_u), .gcr_io_addr(gcr_io_addr_u), .gcr_io_wdata(gcr_io_wdata_u),
         .gcr_io_rdata(gcr_io_rdata), .gcr_io_ack(gcr_io_ack), .gcr_io_nc(gcr_io_nc),
         .icap_we(icap_we), .icap_data(icap_data), .app_decouple(app_decouple), .app_port_release(app_port_release),
         .snoop_tag(snp_tag), .snoop_request(snp_req), .snoop_rwn(snp_rwn), .snoop_addr(snp_addr),
@@ -864,11 +893,12 @@ module top #(
     wire scl_low, sda_low, i2c_done;
     wire mc_cdce_v60;
     // (the sequencer is cdce_mode in hdmi_out.v: the PLL registers of the HDMI mode, T164 WP8)
-    // After the synthesizers, the keyboard scan takes the buses over. Which of
-    // the three buses the keyboard expander sits on differs between board
-    // versions (Gideon's bootloader swaps them by board revision), so the scan
-    // runs on all three at once: the buses are open drain, the expander answers
-    // on its own one and the others stay high.
+    // The synthesizer master drives the 1.8 V and the HDMI bus until i2c_done (the
+    // two PLLs change between those two with the board revision: u64ii_init.cc,
+    // hw_version 0x15). After i2c_done the keyboard scan has the 1.8 V bus only:
+    // the keyboard expander 0x21 is there on every revision (u64ii_init.cc writes
+    // it on I2C_CHANNEL_1V8 with no condition). The HDMI bus (the monitor's DDC)
+    // and the 3.3 V bus are released, as before the scan ran (T253 D1).
     wire kb_scl_low, kb_sda_low, sda18_in, sdahd_in, sda33_in;
     wire bus_scl_low = i2c_done ? kb_scl_low : scl_low;
     wire bus_sda_low = i2c_done ? kb_sda_low : sda_low;
@@ -880,9 +910,9 @@ module top #(
     // The app's master has them while it owns them (app_i2c.v: claimed with
     // scan_enable 0 once the keyboard scan stands between two transactions).
     wire [2:0]  scl_lo = ovr ? i2c_ovr[2:0] : (ai2c_own & i2c_done) ? ai2c_scl_lo :
-                         {i2c_done & kb_scl_low, bus_scl_low, bus_scl_low};
+                         {1'b0, ~i2c_done & scl_low, bus_scl_low};
     wire [2:0]  sda_lo = ovr ? i2c_ovr[5:3] : (ai2c_own & i2c_done) ? ai2c_sda_lo :
-                         {i2c_done & kb_sda_low, bus_sda_low, bus_sda_low};
+                         {1'b0, ~i2c_done & sda_low, bus_sda_low};
     wire scl18_in, sclhd_in, scl33_in;
     IOBUF b_scl18 (.IO(I2C18_SCL), .I(1'b0), .T(~scl_lo[0]), .O(scl18_in));
     IOBUF b_sda18 (.IO(I2C18_SDA), .I(1'b0), .T(~sda_lo[0]), .O(sda18_in));
@@ -890,7 +920,7 @@ module top #(
     IOBUF b_sdahd (.IO(HDMI_SDA),  .I(1'b0), .T(~sda_lo[1]), .O(sdahd_in));
     IOBUF b_scl33 (.IO(I2C33_SCL), .I(1'b0), .T(~scl_lo[2]), .O(scl33_in));
     IOBUF b_sda33 (.IO(I2C33_SDA), .I(1'b0), .T(~sda_lo[2]), .O(sda33_in));
-    wire kb_sda_in = sda18_in & sdahd_in & sda33_in;
+    wire kb_sda_in = sda18_in;                  // the expander answers on the 1.8 V bus only (T253 D1)
     app_i2c ai2c (
         .clk(cpu_clk), .rst(cpu_rst), .we(ai2c_we), .re(ai2c_re), .addr(ai2c_addr),
         .wdata(ai2c_wdata), .rdata(ai2c_rdata), .scan_en(ai2c_scan),
@@ -1402,7 +1432,7 @@ module top #(
     // GTPs. c64_type 0: no DFX core ships on the VIC path (T164 Q4), so the request is not held to the System Mode's family.
     wire        gt_ready, video_locked_s;
     hdmi_out #(.SMOOTH(1)) hout (
-        .clk50(clk50), .cpu_clk(cpu_clk), .sys_clk(sys_clk),
+        .clk50(clk50), .cpu_clk(cpu_clk), .sys_clk(sys_clk), .vmode_sys(vmode_sys),
         .cdce_rst(por_rst | ~clocks_ok), .gt_rst(gt_rst), .c64_type(1'b0), .fam_v60(mc_cdce_v60), .core_decouple(core_decouple),
         .refclk_p(HDMI_REFCLK_P), .refclk_n(HDMI_REFCLK_N),
         .data_p(HDMI_DATA_P), .data_n(HDMI_DATA_N), .clk_p(HDMI_CLK_P), .clk_n(HDMI_CLK_N),
@@ -1416,11 +1446,15 @@ module top #(
         .tx_rdata(tx_rdata), .c64_halted(c64_halted), .tx_view(tx_view),
         .tx_req(tx_req), .tx_paddr(tx_paddr), .tx_rom(tx_rom), .tx_go(tx_go), .ram_rdata(ram_rdata),
         .tx_cram_addr(tx_cram_addr), .cram_grant(!win_cram_use), .cram_rdata(cram_rdata),
+        .av_r(AVID_R), .av_g(AVID_G), .av_b(AVID_B), .av_syn_n(AVID_SYNCn), .av_fb(AVID_FB),
         .pix_color(pix_color), .pix_x(pix_x), .pix_y(pix_y), .v60(v60), .scanlines(scanlines),
         .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata), .x_text(x_text),
         .snd_hold(snd_hold), .snd_tgl(snd_tgl),
         .gt_ready(gt_ready), .video_locked_s(video_locked_s), .hdmi_meas(hdmi_meas_s)
     );
+    // T265 P4: the DAC takes the words on its CLK, the inverted sys_clk, half a clock after they change (the words are IOB flops in sys_clk)
+    ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) fwd_avid (.Q(AVID_CLK), .C(sys_clk), .CE(1'b1),
+        .D1(1'b0), .D2(1'b1), .R(1'b0), .S(1'b0));
 
     // ---- analog audio: the same SID samples to the codec over I2S -------------
     wire i2s_bclk, i2s_lrck, i2s_data, i2s_spk;
@@ -1572,16 +1606,27 @@ module top #(
     assign e_en = dc_ui ? 1'b0 : l2_e_en;
     assign e_wdf_wren = dc_ui ? 1'b0 : l2_e_wdf_wren;
     assign cram_rdata = l2_cram_rdata;
-    assign cw_rdata = l2_cw_rdata;
-    assign cw_ack = dc_cpu ? 1'b0 : l2_cw_ack;
+    // T283 D4: the acked io buses answer through one register stage right after the l2 pins (data, ack and nc
+    // together, so data is valid with ack). While dc_cpu = 1 the ack is held 0 at the register's input and at its
+    // output: no ack of the swapped core, not even one clock late, reaches the master (ultimate_sys acks by its
+    // own timeout then). The data buses stay ungated as before: read only with their ack.
+    reg [7:0] cw_rdata_q = 8'd0, drv_io_rdata_q = 8'd0, gcr_io_rdata_q = 8'd0;
+    reg       cw_ack_q = 1'b0, drv_io_ack_q = 1'b0, drv_io_nc_q = 1'b0, gcr_io_ack_q = 1'b0, gcr_io_nc_q = 1'b0;
+    always @(posedge cpu_clk) begin
+        cw_rdata_q     <= l2_cw_rdata;     cw_ack_q     <= ~dc_cpu & l2_cw_ack;
+        drv_io_rdata_q <= l2_drv_io_rdata; drv_io_ack_q <= ~dc_cpu & l2_drv_io_ack; drv_io_nc_q <= ~dc_cpu & l2_drv_io_nc;
+        gcr_io_rdata_q <= l2_gcr_io_rdata; gcr_io_ack_q <= ~dc_cpu & l2_gcr_io_ack; gcr_io_nc_q <= ~dc_cpu & l2_gcr_io_nc;
+    end
+    assign cw_rdata = cw_rdata_q;
+    assign cw_ack = ~dc_cpu & cw_ack_q;
     assign cw_irq = dc_cpu ? 1'b0 : l2_cw_irq;
     assign dma_rdata_q = l2_dma_rdata_q;
-    assign drv_io_ack = dc_cpu ? 1'b0 : l2_drv_io_ack;
-    assign drv_io_nc = dc_cpu ? 1'b0 : l2_drv_io_nc;
-    assign drv_io_rdata = l2_drv_io_rdata;
-    assign gcr_io_ack = dc_cpu ? 1'b0 : l2_gcr_io_ack;
-    assign gcr_io_nc = dc_cpu ? 1'b0 : l2_gcr_io_nc;
-    assign gcr_io_rdata = l2_gcr_io_rdata;
+    assign drv_io_ack = ~dc_cpu & drv_io_ack_q;
+    assign drv_io_nc = ~dc_cpu & drv_io_nc_q;
+    assign drv_io_rdata = drv_io_rdata_q;
+    assign gcr_io_ack = ~dc_cpu & gcr_io_ack_q;
+    assign gcr_io_nc = ~dc_cpu & gcr_io_nc_q;
+    assign gcr_io_rdata = gcr_io_rdata_q;
     assign px_re = dc_cpu ? 1'b0 : l2_px_re;
     assign px_we = dc_cpu ? 1'b0 : l2_px_we;
     assign drive_leds_n = l2_drive_leds_n;
