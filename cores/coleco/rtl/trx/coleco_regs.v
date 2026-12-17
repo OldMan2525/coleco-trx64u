@@ -11,6 +11,7 @@
 //   0A2 JOY_SWAP RW   b0 swaps the host's joystick ports (0: C64 port 2 = player 1)
 //   0A3 SG1000   RW   b0 the machine is a Sega SG-1000 (taken at the core's next reset)
 //   0A4 STATUS   R    b0 machine in reset, b1 held (Freeze)
+//   0A6 VMODE    RW   b0 60 Hz idle raster and A/V scan-out (the app's Video system; reset 1 = NTSC; large core, 60 Hz menu recipe)
 //   0A5 CART_PAGES RW b5:0 (cartridge size - 1) / 16 KB, as the MiSTer top's cart_pages (3, 7, 15, 31, 63 = MegaCart)
 //   0A8-0A9 FRAMES    R   VDP frame counter (low 16 bits)
 //   0B0 BANK     RW   b3:0 the 16 KB placed behind the app's ROM aperture (coleco_win.v): 0 BIOS, 1 VRAM, 2-3 RAM, 4-7 cartridge
@@ -45,6 +46,7 @@ module coleco_regs (
     output wire [1:0]  ram_mode,
     output wire        joy_swap,
     output wire        sg1000,
+    output wire        v60,                         // 0A6 b0 (VMODE): 60 Hz idle raster + A/V scan-out
     output wire [5:0]  cart_pages,
     output wire [3:0]  bank,
     output wire [15:0] pad1,
@@ -57,9 +59,36 @@ module coleco_regs (
     input  wire [7:0]  fb_seq,
     input  wire [15:0] fb_over
 );
+    // >>> generated from cores/coleco/app/gateware.toml (T264 S2): do not edit, `tools/toml_a_gen.py gen` rewrites it
+    localparam [11:0] R_IDENT_ID = 12'h000;
+    localparam [11:0] R_IDENT_CAPS = 12'h004;
+    localparam [11:0] R_IDENT_CAPS2 = 12'h005;
+    localparam [11:0] R_IDENT_BUILD = 12'h008;
+    localparam [11:0] R_COLECO_IRQ_IRQ_EN = 12'h010;
+    localparam [11:0] R_COLECO_IRQ_IRQ_CAUSE = 12'h014;
+    localparam [11:0] R_COLECO_DDR_CAL_DDR_CAL0 = 12'h020;
+    localparam [11:0] R_COLECO_DDR_CAL_DDR_CAL1 = 12'h024;
+    localparam [11:0] R_COLECO_MACHINE_CTRL = 12'h0A0;
+    localparam [11:0] R_COLECO_MACHINE_RAM_MODE = 12'h0A1;
+    localparam [11:0] R_COLECO_MACHINE_JOY_SWAP = 12'h0A2;
+    localparam [11:0] R_COLECO_MACHINE_SG1000 = 12'h0A3;
+    localparam [11:0] R_COLECO_MACHINE_STATUS = 12'h0A4;
+    localparam [11:0] R_COLECO_MACHINE_CART_PAGES = 12'h0A5;
+    localparam [11:0] R_COLECO_MACHINE_VMODE = 12'h0A6;
+    localparam [11:0] R_COLECO_MACHINE_FRAMES = 12'h0A8;
+    localparam [11:0] R_COLECO_BANK_BANK = 12'h0B0;
+    localparam [11:0] R_COLECO_VIDEO_FB_LATEST = 12'h0C0;
+    localparam [11:0] R_COLECO_VIDEO_FRAME_SEQ = 12'h0C1;
+    localparam [11:0] R_COLECO_VIDEO_FB_OVERRUNS = 12'h0C2;
+    localparam [11:0] R_COLECO_VIDEO_FB_BASE = 12'h0C4;
+    localparam [11:0] R_COLECO_VIDEO_FB_STRIDE = 12'h0C8;
+    localparam [11:0] R_COLECO_PAD_PAD1 = 12'h0F4;
+    localparam [11:0] R_COLECO_PAD_PAD2 = 12'h0F6;
+    // <<< generated
     reg [7:0]  ctrl_r = 8'h00;
     reg [1:0]  rmode_r = 2'd0;
     reg        swap_r = 1'b0, sg_r = 1'b0;
+    reg        vm_r = 1'b1;                          // VMODE b0, reset NTSC
     reg [5:0]  pages_r = 6'd1;
     reg [3:0]  bank_r = 4'd0;
     reg [7:0]  pad1_lo = 8'd0, pad2_lo = 8'd0;
@@ -86,6 +115,7 @@ module coleco_regs (
     assign ram_mode = rmode_r;
     assign joy_swap = swap_r;
     assign sg1000 = sg_r;
+    assign v60 = vm_r;
     assign cart_pages = pages_r;
     assign bank = bank_r;
     assign pad1 = pad1_r;
@@ -112,26 +142,27 @@ module coleco_regs (
 
         if (we && !win && page == 4'h0) begin
             case (off)
-                12'h010: irq_en <= wdata;
-                12'h014: cause <= (cause & ~wdata) | ev;
-                12'h0A0: ctrl_r <= wdata;
-                12'h0A1: rmode_r <= wdata[1:0];
-                12'h0A2: swap_r <= wdata[0];
-                12'h0A3: sg_r <= wdata[0];
-                12'h0A5: pages_r <= wdata[5:0];
-                12'h0B0: bank_r <= wdata[3:0];
-                12'h0F4: pad1_lo <= wdata;
-                12'h0F5: pad1_r <= {wdata, pad1_lo};
-                12'h0F6: pad2_lo <= wdata;
-                12'h0F7: pad2_r <= {wdata, pad2_lo};
-                12'h0C4: base_r[7:0] <= wdata;
-                12'h0C5: base_r[15:8] <= wdata;
-                12'h0C6: base_r[23:16] <= wdata;
-                12'h0C7: base_r[31:24] <= wdata;
-                12'h0C8: stride_r[7:0] <= wdata;
-                12'h0C9: stride_r[15:8] <= wdata;
-                12'h0CA: stride_r[23:16] <= wdata;
-                12'h0CB: stride_r[31:24] <= wdata;
+                R_COLECO_IRQ_IRQ_EN: irq_en <= wdata;
+                R_COLECO_IRQ_IRQ_CAUSE: cause <= (cause & ~wdata) | ev;
+                R_COLECO_MACHINE_CTRL: ctrl_r <= wdata;
+                R_COLECO_MACHINE_RAM_MODE: rmode_r <= wdata[1:0];
+                R_COLECO_MACHINE_JOY_SWAP: swap_r <= wdata[0];
+                R_COLECO_MACHINE_SG1000: sg_r <= wdata[0];
+                R_COLECO_MACHINE_VMODE: vm_r <= wdata[0];
+                R_COLECO_MACHINE_CART_PAGES: pages_r <= wdata[5:0];
+                R_COLECO_BANK_BANK: bank_r <= wdata[3:0];
+                R_COLECO_PAD_PAD1: pad1_lo <= wdata;
+                R_COLECO_PAD_PAD1 + 12'd1: pad1_r <= {wdata, pad1_lo};
+                R_COLECO_PAD_PAD2: pad2_lo <= wdata;
+                R_COLECO_PAD_PAD2 + 12'd1: pad2_r <= {wdata, pad2_lo};
+                R_COLECO_VIDEO_FB_BASE: base_r[7:0] <= wdata;
+                R_COLECO_VIDEO_FB_BASE + 12'd1: base_r[15:8] <= wdata;
+                R_COLECO_VIDEO_FB_BASE + 12'd2: base_r[23:16] <= wdata;
+                R_COLECO_VIDEO_FB_BASE + 12'd3: base_r[31:24] <= wdata;
+                R_COLECO_VIDEO_FB_STRIDE: stride_r[7:0] <= wdata;
+                R_COLECO_VIDEO_FB_STRIDE + 12'd1: stride_r[15:8] <= wdata;
+                R_COLECO_VIDEO_FB_STRIDE + 12'd2: stride_r[23:16] <= wdata;
+                R_COLECO_VIDEO_FB_STRIDE + 12'd3: stride_r[31:24] <= wdata;
                 default: ;
             endcase
         end
@@ -139,51 +170,52 @@ module coleco_regs (
         q <= 8'h00;
         if (!win && page == 4'h0) begin
             case (off)
-                12'h000: q <= id[7:0];
-                12'h001: q <= id[15:8];
-                12'h002: q <= id[23:16];
-                12'h003: q <= id[31:24];
-                12'h004: q <= 8'hC0;
-                12'h005: q <= 8'h02;
-                12'h008: q <= build[7:0];
-                12'h009: q <= build[15:8];
-                12'h00A: q <= build[23:16];
-                12'h00B: q <= build[31:24];
-                12'h010: q <= irq_en;
-                12'h014: q <= cause;
-                12'h020: q <= ddr_cal[7:0];
-                12'h021: q <= ddr_cal[15:8];
-                12'h022: q <= ddr_cal[23:16];
-                12'h023: q <= ddr_cal[31:24];
-                12'h024: q <= ddr_cal[39:32];
-                12'h025: q <= ddr_cal[47:40];
-                12'h026: q <= ddr_cal[55:48];
-                12'h027: q <= ddr_cal[63:56];
-                12'h0A0: q <= ctrl_r;
-                12'h0A1: q <= {6'd0, rmode_r};
-                12'h0A2: q <= {7'd0, swap_r};
-                12'h0A3: q <= {7'd0, sg_r};
-                12'h0A5: q <= {2'd0, pages_r};
-                12'h0A4: q <= s_q;
-                12'h0A8: q <= f_q[7:0];
-                12'h0A9: q <= f_q[15:8];
-                12'h0B0: q <= {4'd0, bank_r};
-                12'h0F4: q <= pad1_r[7:0];
-                12'h0F5: q <= pad1_r[15:8];
-                12'h0F6: q <= pad2_r[7:0];
-                12'h0F7: q <= pad2_r[15:8];
-                12'h0C0: q <= l_q;
-                12'h0C1: q <= n_q;
-                12'h0C2: q <= o_q[7:0];
-                12'h0C3: q <= o_q[15:8];
-                12'h0C4: q <= base_r[7:0];
-                12'h0C5: q <= base_r[15:8];
-                12'h0C6: q <= base_r[23:16];
-                12'h0C7: q <= base_r[31:24];
-                12'h0C8: q <= stride_r[7:0];
-                12'h0C9: q <= stride_r[15:8];
-                12'h0CA: q <= stride_r[23:16];
-                12'h0CB: q <= stride_r[31:24];
+                R_IDENT_ID: q <= id[7:0];
+                R_IDENT_ID + 12'd1: q <= id[15:8];
+                R_IDENT_ID + 12'd2: q <= id[23:16];
+                R_IDENT_ID + 12'd3: q <= id[31:24];
+                R_IDENT_CAPS: q <= 8'hC0;
+                R_IDENT_CAPS2: q <= 8'h02;
+                R_IDENT_BUILD: q <= build[7:0];
+                R_IDENT_BUILD + 12'd1: q <= build[15:8];
+                R_IDENT_BUILD + 12'd2: q <= build[23:16];
+                R_IDENT_BUILD + 12'd3: q <= build[31:24];
+                R_COLECO_IRQ_IRQ_EN: q <= irq_en;
+                R_COLECO_IRQ_IRQ_CAUSE: q <= cause;
+                R_COLECO_DDR_CAL_DDR_CAL0: q <= ddr_cal[7:0];
+                R_COLECO_DDR_CAL_DDR_CAL0 + 12'd1: q <= ddr_cal[15:8];
+                R_COLECO_DDR_CAL_DDR_CAL0 + 12'd2: q <= ddr_cal[23:16];
+                R_COLECO_DDR_CAL_DDR_CAL0 + 12'd3: q <= ddr_cal[31:24];
+                R_COLECO_DDR_CAL_DDR_CAL1: q <= ddr_cal[39:32];
+                R_COLECO_DDR_CAL_DDR_CAL1 + 12'd1: q <= ddr_cal[47:40];
+                R_COLECO_DDR_CAL_DDR_CAL1 + 12'd2: q <= ddr_cal[55:48];
+                R_COLECO_DDR_CAL_DDR_CAL1 + 12'd3: q <= ddr_cal[63:56];
+                R_COLECO_MACHINE_CTRL: q <= ctrl_r;
+                R_COLECO_MACHINE_RAM_MODE: q <= {6'd0, rmode_r};
+                R_COLECO_MACHINE_JOY_SWAP: q <= {7'd0, swap_r};
+                R_COLECO_MACHINE_SG1000: q <= {7'd0, sg_r};
+                R_COLECO_MACHINE_VMODE: q <= {7'd0, vm_r};
+                R_COLECO_MACHINE_CART_PAGES: q <= {2'd0, pages_r};
+                R_COLECO_MACHINE_STATUS: q <= s_q;
+                R_COLECO_MACHINE_FRAMES: q <= f_q[7:0];
+                R_COLECO_MACHINE_FRAMES + 12'd1: q <= f_q[15:8];
+                R_COLECO_BANK_BANK: q <= {4'd0, bank_r};
+                R_COLECO_PAD_PAD1: q <= pad1_r[7:0];
+                R_COLECO_PAD_PAD1 + 12'd1: q <= pad1_r[15:8];
+                R_COLECO_PAD_PAD2: q <= pad2_r[7:0];
+                R_COLECO_PAD_PAD2 + 12'd1: q <= pad2_r[15:8];
+                R_COLECO_VIDEO_FB_LATEST: q <= l_q;
+                R_COLECO_VIDEO_FRAME_SEQ: q <= n_q;
+                R_COLECO_VIDEO_FB_OVERRUNS: q <= o_q[7:0];
+                R_COLECO_VIDEO_FB_OVERRUNS + 12'd1: q <= o_q[15:8];
+                R_COLECO_VIDEO_FB_BASE: q <= base_r[7:0];
+                R_COLECO_VIDEO_FB_BASE + 12'd1: q <= base_r[15:8];
+                R_COLECO_VIDEO_FB_BASE + 12'd2: q <= base_r[23:16];
+                R_COLECO_VIDEO_FB_BASE + 12'd3: q <= base_r[31:24];
+                R_COLECO_VIDEO_FB_STRIDE: q <= stride_r[7:0];
+                R_COLECO_VIDEO_FB_STRIDE + 12'd1: q <= stride_r[15:8];
+                R_COLECO_VIDEO_FB_STRIDE + 12'd2: q <= stride_r[23:16];
+                R_COLECO_VIDEO_FB_STRIDE + 12'd3: q <= stride_r[31:24];
                 default: ;
             endcase
         end

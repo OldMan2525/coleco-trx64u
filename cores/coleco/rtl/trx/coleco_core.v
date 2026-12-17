@@ -39,6 +39,7 @@ module coleco_core #(
     output wire [3:0]  pix_color,
     output wire [9:0]  pix_x,
     output wire [8:0]  pix_y,
+    output wire        v60,                         // the A/V port's scan-out standard (layer2_extra av_v60): VMODE b0, synchronised
     output wire signed [23:0] audio_l,
     output wire signed [23:0] audio_r,
 
@@ -71,7 +72,7 @@ module coleco_core #(
     // ---------------------------------------------------------------- the app's settings (cpu_clk) into sys_clk
     wire [7:0]  ctrl;
     wire [1:0]  r_rmode;
-    wire        r_swap, r_sg;
+    wire        r_swap, r_sg, r_v60;
     wire [5:0]  r_pages;
     wire [3:0]  r_bank;
     wire [15:0] r_pad1, r_pad2;
@@ -198,21 +199,31 @@ module coleco_core #(
         .e_wdf_mask(e_wdf_mask), .e_wdf_wren(e_wdf_wren)
     );
 
-    // the raster the host's scaler locks to: 504 dots of 4 clocks, 312 lines, colour 0; never stops
+    // the raster the host's scaler locks to (large core, rix-multicore-management notes/large-core-60hz-menu-recipe.md): its rate follows the app's
+    // Video system (VMODE b0, 2-flop sync), NOT vmode_sys (picture_set_system does not move it). One dot = 4 sys_clk.
+    // 60 Hz: 501 x 263 dots (2004 x 263 sys_clk = 59.82 Hz, below 288 lines: host av_rgb.v runs 60 Hz, T259 D38); 50 Hz: 504 x 312 (50.12 Hz). Colour 0; never stops.
+    (* ASYNC_REG = "TRUE" *) reg v60_s1 = 1'b1, v60_s2 = 1'b1;
+    always @(posedge sys_clk) begin
+        v60_s1 <= r_v60;
+        v60_s2 <= v60_s1;
+    end
+    assign v60 = v60_s2;
     reg [1:0] dph = 2'd0;
-    reg [8:0] dx = 9'd0, dy = 9'd0;
+    reg [9:0] dx = 10'd0, dy = 10'd0;
+    wire [9:0] dx_last = v60_s2 ? 10'd500 : 10'd503;
+    wire [9:0] dy_last = v60_s2 ? 10'd262 : 10'd311;
     always @(posedge sys_clk) begin
         dph <= dph + 2'd1;
         if (dph == 2'd3) begin
-            if (dx == 9'd503) begin
-                dx <= 9'd0;
-                dy <= (dy == 9'd311) ? 9'd0 : dy + 9'd1;
-            end else dx <= dx + 9'd1;
+            if (dx >= dx_last) begin
+                dx <= 10'd0;
+                dy <= (dy >= dy_last) ? 10'd0 : dy + 10'd1;
+            end else dx <= dx + 10'd1;
         end
     end
     assign pix_color = 4'd0;
-    assign pix_x = {1'b0, dx};
-    assign pix_y = dy;
+    assign pix_x = dx;
+    assign pix_y = dy[8:0];
 
     // ---------------------------------------------------------------- sound
     coleco_audio audio (.clk(sys_clk), .a_in({2'b00, snd}), .mute(held), .mclk(mclk), .audio_l(audio_l), .audio_r(audio_r));
@@ -232,7 +243,7 @@ module coleco_core #(
         .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata), .ack(cw_ack), .irq(cw_irq),
         .build(build), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ev_frame(ev_frame),
-        .ctrl(ctrl), .ram_mode(r_rmode), .joy_swap(r_swap), .sg1000(r_sg), .cart_pages(r_pages), .bank(r_bank), .pad1(r_pad1), .pad2(r_pad2),
+        .ctrl(ctrl), .ram_mode(r_rmode), .joy_swap(r_swap), .sg1000(r_sg), .v60(r_v60), .cart_pages(r_pages), .bank(r_bank), .pad1(r_pad1), .pad2(r_pad2),
         .fb_base(fb_base), .fb_stride(fb_stride),
         .status(status), .frames(frames),
         .fb_latest(fb_latest), .fb_seq(fb_seq), .fb_over(fb_over)

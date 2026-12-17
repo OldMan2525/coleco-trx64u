@@ -1,0 +1,289 @@
+ColecoVision F1/home s0 59 5c2461c3
+ColecoVision F1/home s1 59 97ac9af4
+ColecoVision F1/home s2 59 8ec78278
+ColecoVision F1/home s3 59 5c2461c3
+ColecoVision F1/home s4 59 97ac9af4
+ColecoVision F1/home s5 59 072d9c48
+ColecoVision F1/home s6 59 97ac9af4
+ColecoVision F1/home s7 59 8ec78278
+ColecoVision F1/home s8 59 43862bf2
+ColecoVision F1/home s9 59 43862bf2
+ColecoVision F1/home s10 59 5c2461c3
+ColecoVision F1/home s11 59 4392f5c2
+ColecoVision F1/home s12 59 4392f5c2
+ColecoVision F1/home s13 59 4392f5c2
+ColecoVision F1/home s14 59 4392f5c2
+ColecoVision F1/home s15 59 97ac9af4
+ColecoVision F1/home s16 59 8ec78278
+ColecoVision F1/drive s0 59 01a347df
+ColecoVision F1/drive s1 59 97ac9af4
+ColecoVision F1/drive s2 59 97ac9af4
+ColecoVision F1/drive s3 59 01a347df
+ColecoVision F1/drive s4 59 97ac9af4
+ColecoVision F1/drive s5 59 97ac9af4
+ColecoVision F1/drive s6 59 97ac9af4
+ColecoVision F1/drive s7 59 8ec78278
+ColecoVision F1/drive s8 59 43862bf2
+ColecoVision F1/drive s9 59 43862bf2
+ColecoVision F1/drive s10 59 01a347df
+ColecoVision F1/drive s11 59 4392f5c2
+ColecoVision F1/drive s12 59 4392f5c2
+ColecoVision F1/drive s13 59 4392f5c2
+ColecoVision F1/drive s14 59 4392f5c2
+ColecoVision F1/drive s15 59 97ac9af4
+ColecoVision F1/drive s16 59 8ec78278
+ColecoVision F3/browse s0 59 05cdc49c
+ColecoVision F3/browse s1 59 f6a8a154
+ColecoVision F3/browse s2 59 22cb55da
+ColecoVision F3/browse s3 59 f6a8a154
+ColecoVision F3/browse s4 59 288cefd2
+ColecoVision F3/browse s5 59 288cefd2
+ColecoVision F3/browse s6 59 f6a8a154
+ColecoVision F3/browse s7 59 724fbae6
+ColecoVision F3/browse s8 59 af7a4add
+ColecoVision F3/browse s9 59 0f92b48f
+ColecoVision F3/browse s10 59 877cbb8f
+ColecoVision F3/browse s11 59 f695a528
+ColecoVision F3/browse s12 59 b78d1f4f
+ColecoVision F3/browse s13 59 7a0f3404
+ColecoVision F3/browse s14 59 8e846825
+ColecoVision F3/browse s15 59 2fff3c78
+ColecoVision F3/browse s16 59 cfdb645f
+ColecoVision F5/settings s0 59 0cc5035c
+ColecoVision F5/settings s1 59 f7c6ec1c
+ColecoVision F5/settings s2 59 f4f3709e
+ColecoVision F5/settings s3 59 3b8ade51
+ColecoVision F5/settings s4 59 0624d34a
+ColecoVision F5/settings s5 59 d67b7ed6
+ColecoVision F5/settings s6 59 034d693c
+ColecoVision F5/settings s7 59 d0272429
+ColecoVision F5/settings s8 59 a6aa94f8
+ColecoVision F5/settings s9 59 38ae70c1
+ColecoVision F5/settings s10 59 a1b84790
+ColecoVision F5/settings s11 59 13b85efb
+ColecoVision F5/settings s12 59 778a5b02
+ColecoVision F5/settings s13 59 a6aa94f8
+ColecoVision F5/settings s14 59 38ae70c1
+ColecoVision F5/settings s15 59 1bb811eb
+ColecoVision F5/settings s16 59 de2c622f
+ColecoVision F5/video s0 59 1646c522
+ColecoVision F5/video s1 59 a2be8ec3
+ColecoVision F5/video s2 59 7d0f5a55
+ColecoVision F5/video s3 59 a2be8ec3
+ColecoVision F5/video s4 59 e804c330
+ColecoVision F5/video s5 59 e804c330
+ColecoVision F5/video s6 59 7d0f5a55
+ColecoVision F5/video s7 59 a2be8ec3
+ColecoVision F5/video s8 59 7d0f5a55
+ColecoVision F5/video s9 59 a2be8ec3
+ColecoVision F5/video s10 59 e07afe24
+ColecoVision F5/video s11 59 7d0f5a55
+ColecoVision F5/video s12 59 a2be8ec3
+ColecoVision F5/video s13 59 7d0f5a55
+ColecoVision F5/video s14 59 a2be8ec3
+ColecoVision F5/video s15 59 e804c330
+ColecoVision F5/video s16 59 7d0f5a55
+ColecoVision F5/input s0 59 1cb62b2e
+ColecoVision F5/input s1 59 2d723aa5
+ColecoVision F5/input s2 59 0615715c
+ColecoVision F5/input s3 59 ab4d4721
+ColecoVision F5/input s4 59 11adcb7d
+ColecoVision F5/input s5 59 beb6c697
+ColecoVision F5/input s6 59 9e4ac6df
+ColecoVision F5/input s7 59 6c2b87c8
+ColecoVision F5/input s8 59 027736be
+ColecoVision F5/input s9 59 afbe10c7
+ColecoVision F5/input s10 59 18c2b0e1
+ColecoVision F5/input s11 59 d53d1f38
+ColecoVision F5/input s12 59 d53d1f38
+ColecoVision F5/input s13 59 d53d1f38
+ColecoVision F5/input s14 59 d53d1f38
+ColecoVision F5/input s15 59 11adcb7d
+ColecoVision F5/input s16 59 1ad5dfd1
+ColecoVision F8/expert s0 59 20dfdab3
+ColecoVision F8/expert s1 59 9eaf58b7
+ColecoVision F8/expert s2 59 2c1d2695
+ColecoVision F8/expert s3 59 20dfdab3
+ColecoVision F8/expert s4 59 9eaf58b7
+ColecoVision F8/expert s5 59 9ab3c834
+ColecoVision F8/expert s6 59 9eaf58b7
+ColecoVision F8/expert s7 59 2c1d2695
+ColecoVision F8/expert s8 59 aa5d8b76
+ColecoVision F8/expert s9 59 aa5d8b76
+ColecoVision F8/expert s10 59 20dfdab3
+ColecoVision F8/expert s11 59 8232d189
+ColecoVision F8/expert s12 59 8232d189
+ColecoVision F8/expert s13 59 8232d189
+ColecoVision F8/expert s14 59 8232d189
+ColecoVision F8/expert s15 59 9eaf58b7
+ColecoVision F8/expert s16 59 2c1d2695
+Record Core F1/home s0 59 cbc297e8
+Record Core F1/home s1 59 aabd79f3
+Record Core F1/home s2 59 7ddd52cc
+Record Core F1/home s3 59 cbc297e8
+Record Core F1/home s4 59 aabd79f3
+Record Core F1/home s5 59 7274aae1
+Record Core F1/home s6 59 aabd79f3
+Record Core F1/home s7 59 7ddd52cc
+Record Core F1/home s8 59 0e56b97e
+Record Core F1/home s9 59 0e56b97e
+Record Core F1/home s10 59 cbc297e8
+Record Core F1/home s11 59 fe9e535d
+Record Core F1/home s12 59 fe9e535d
+Record Core F1/home s13 59 fe9e535d
+Record Core F1/home s14 59 fe9e535d
+Record Core F1/home s15 59 aabd79f3
+Record Core F1/home s16 59 7ddd52cc
+Record Core F1/drive s0 59 b0cefbd9
+Record Core F1/drive s1 59 aabd79f3
+Record Core F1/drive s2 59 aabd79f3
+Record Core F1/drive s3 59 b0cefbd9
+Record Core F1/drive s4 59 aabd79f3
+Record Core F1/drive s5 59 aabd79f3
+Record Core F1/drive s6 59 aabd79f3
+Record Core F1/drive s7 59 7ddd52cc
+Record Core F1/drive s8 59 0e56b97e
+Record Core F1/drive s9 59 0e56b97e
+Record Core F1/drive s10 59 b0cefbd9
+Record Core F1/drive s11 59 fe9e535d
+Record Core F1/drive s12 59 fe9e535d
+Record Core F1/drive s13 59 fe9e535d
+Record Core F1/drive s14 59 fe9e535d
+Record Core F1/drive s15 59 aabd79f3
+Record Core F1/drive s16 59 7ddd52cc
+Record Core F3/browse s0 59 bf85be5f
+Record Core F3/browse s1 59 bbdc1728
+Record Core F3/browse s2 59 2c77bf15
+Record Core F3/browse s3 59 bbdc1728
+Record Core F3/browse s4 59 5ea2b61d
+Record Core F3/browse s5 59 5ea2b61d
+Record Core F3/browse s6 59 bbdc1728
+Record Core F3/browse s7 59 a558019d
+Record Core F3/browse s8 59 7f3fd3bd
+Record Core F3/browse s9 59 4371fd97
+Record Core F3/browse s10 59 2bbeef15
+Record Core F3/browse s11 59 b5d83092
+Record Core F3/browse s12 59 bfcf9db5
+Record Core F3/browse s13 59 0d9b3afb
+Record Core F3/browse s14 59 77232999
+Record Core F3/browse s15 59 de0a22fb
+Record Core F3/browse s16 59 bbdc1728
+Record Core F5/settings s0 59 b83ed6e4
+Record Core F5/settings s1 59 3d5aedf3
+Record Core F5/settings s2 59 b5e84165
+Record Core F5/settings s3 59 5fb3db08
+Record Core F5/settings s4 59 c4f446d0
+Record Core F5/settings s5 59 5a2506c5
+Record Core F5/settings s6 59 1ba69507
+Record Core F5/settings s7 59 d2c8a39b
+Record Core F5/settings s8 59 59ac1784
+Record Core F5/settings s9 59 59ac1784
+Record Core F5/settings s10 59 b83ed6e4
+Record Core F5/settings s11 59 b5f94a7d
+Record Core F5/settings s12 59 b5f94a7d
+Record Core F5/settings s13 59 b5f94a7d
+Record Core F5/settings s14 59 b5f94a7d
+Record Core F5/settings s15 59 dcadbc0a
+Record Core F5/settings s16 59 c126151a
+Record Core F5/video s0 59 91891741
+Record Core F5/video s1 59 421dc23c
+Record Core F5/video s2 59 522813d7
+Record Core F5/video s3 59 6132d072
+Record Core F5/video s4 59 99618070
+Record Core F5/video s5 59 b07ee4e6
+Record Core F5/video s6 59 421dc23c
+Record Core F5/video s7 59 522813d7
+Record Core F5/video s8 59 ae2d1eb4
+Record Core F5/video s9 59 ae2d1eb4
+Record Core F5/video s10 59 91891741
+Record Core F5/video s11 59 b3350a3a
+Record Core F5/video s12 59 bf6c344b
+Record Core F5/video s13 59 70fadf1b
+Record Core F5/video s14 59 b3350a3a
+Record Core F5/video s15 59 99618070
+Record Core F5/video s16 59 522813d7
+Record Core F5/audio s0 59 7154bb0f
+Record Core F5/audio s1 59 0e9b6780
+Record Core F5/audio s2 59 b9e72482
+Record Core F5/audio s3 59 2139c6bc
+Record Core F5/audio s4 59 37eb89fd
+Record Core F5/audio s5 59 66344747
+Record Core F5/audio s6 59 128cfae7
+Record Core F5/audio s7 59 d7ae9632
+Record Core F5/audio s8 59 377245c0
+Record Core F5/audio s9 59 b09a182d
+Record Core F5/audio s10 59 7e7f4138
+Record Core F5/audio s11 59 54664d5f
+Record Core F5/audio s12 59 b49c3c1e
+Record Core F5/audio s13 59 236efbca
+Record Core F5/audio s14 59 7ac1c490
+Record Core F5/audio s15 59 5fb6787a
+Record Core F5/audio s16 59 4ef5fbaa
+Record Core F5/input s0 59 3b862b8b
+Record Core F5/input s1 59 b31a35d4
+Record Core F5/input s2 59 cf1924bf
+Record Core F5/input s3 59 d09e77f9
+Record Core F5/input s4 59 3e7be4cb
+Record Core F5/input s5 59 9888266b
+Record Core F5/input s6 59 7f76c14f
+Record Core F5/input s7 59 9888266b
+Record Core F5/input s8 59 a99b0914
+Record Core F5/input s9 59 b847a7db
+Record Core F5/input s10 59 81dcbdb5
+Record Core F5/input s11 59 a99b0914
+Record Core F5/input s12 59 b847a7db
+Record Core F5/input s13 59 a99b0914
+Record Core F5/input s14 59 b847a7db
+Record Core F5/input s15 59 3e7be4cb
+Record Core F5/input s16 59 176cb8ff
+Record Core F7/settings s0 59 84d6484f
+Record Core F7/settings s1 59 026f8aad
+Record Core F7/settings s2 59 cbcf3bfc
+Record Core F7/settings s3 59 8e976a7d
+Record Core F7/settings s4 59 06b533a6
+Record Core F7/settings s5 59 a792ff66
+Record Core F7/settings s6 59 b1cfe1ef
+Record Core F7/settings s7 59 14d57e88
+Record Core F7/settings s8 59 24d09205
+Record Core F7/settings s9 59 24d09205
+Record Core F7/settings s10 59 89d06611
+Record Core F7/settings s11 59 914214f0
+Record Core F7/settings s12 59 914214f0
+Record Core F7/settings s13 59 914214f0
+Record Core F7/settings s14 59 914214f0
+Record Core F7/settings s15 59 de55ea0e
+Record Core F7/settings s16 59 309ad64a
+Record Core F7/hotkeys s0 59 6e5170c0
+Record Core F7/hotkeys s1 59 ebdddfe2
+Record Core F7/hotkeys s2 59 d6e6200c
+Record Core F7/hotkeys s3 59 7d7598f0
+Record Core F7/hotkeys s4 59 1bdc47aa
+Record Core F7/hotkeys s5 59 010f7a57
+Record Core F7/hotkeys s6 59 1bdc47aa
+Record Core F7/hotkeys s7 59 1bdc47aa
+Record Core F7/hotkeys s8 59 1bdc47aa
+Record Core F7/hotkeys s9 59 1bdc47aa
+Record Core F7/hotkeys s10 59 31a95c1a
+Record Core F7/hotkeys s11 59 1bdc47aa
+Record Core F7/hotkeys s12 59 1bdc47aa
+Record Core F7/hotkeys s13 59 1bdc47aa
+Record Core F7/hotkeys s14 59 1bdc47aa
+Record Core F7/hotkeys s15 59 1bdc47aa
+Record Core F7/hotkeys s16 59 1bdc47aa
+Record Core F8/expert s0 59 921e984e
+Record Core F8/expert s1 59 1c11e86b
+Record Core F8/expert s2 59 5c9c1cf3
+Record Core F8/expert s3 59 921e984e
+Record Core F8/expert s4 59 1c11e86b
+Record Core F8/expert s5 59 81f08233
+Record Core F8/expert s6 59 1c11e86b
+Record Core F8/expert s7 59 5c9c1cf3
+Record Core F8/expert s8 59 07eec1f0
+Record Core F8/expert s9 59 07eec1f0
+Record Core F8/expert s10 59 921e984e
+Record Core F8/expert s11 59 c789f74c
+Record Core F8/expert s12 59 c789f74c
+Record Core F8/expert s13 59 c789f74c
+Record Core F8/expert s14 59 c789f74c
+Record Core F8/expert s15 59 1c11e86b
+Record Core F8/expert s16 59 5c9c1cf3
