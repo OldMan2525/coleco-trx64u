@@ -18,6 +18,7 @@
 #define CV_SG1000       CV_OFS(DRV_coleco_machine_sg1000_ADDR)         // b0 the machine is a Sega SG-1000; taken at the next reset
 #define CV_STATUS       CV_OFS(DRV_coleco_machine_status_ADDR)         // b0 in reset, b1 held (Freeze)
 #define CV_ST_HELD      DRV_coleco_machine_status_held_MASK
+#define CV_PADMODE      CV_OFS(DRV_coleco_machine_padmode_ADDR)        // b0 the pads' keypad 7 / 8 send Super Action purple (= 1+2+3) / blue
 #define CV_VMODE        CV_OFS(DRV_coleco_machine_vmode_ADDR)          // b0 60 Hz idle raster + A/V scan-out (written by the Video system op only; never reg_bind)
 #define CV_VMODE_V60    DRV_coleco_machine_vmode_v60_MASK
 #define CV_CART_PAGES   CV_OFS(DRV_coleco_machine_cart_pages_ADDR)     // b5:0 (cartridge bytes - 1) >> 14 (3 and up: MegaCart paging)

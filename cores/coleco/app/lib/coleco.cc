@@ -48,6 +48,7 @@ static const char *const ram_names[] = { "1 KB (ColecoVision)", "8 KB", "32 KB (
 static const char *const joy_names[] = { "Normal", "Swapped" };   // T157 D1: Normal = player 1 on the C64 port 2
 static const RegBind b_ram = { CV_RAM_MODE, 0, 3, 0 };
 static const RegBind b_joy = { CV_JOY_SWAP, 0, 1, 0 };
+static const RegBind b_sac = { CV_PADMODE, 0, 1, 0 };
 static const char *const padmap_names[] = { "Default", "Custom" };
 static const char *const title_names[] = { "Skip", "Show" };
 static const ArgSpec int01_arg[] = { ARG_INT("value", 0, 1) };
@@ -57,11 +58,15 @@ static int op_title(CoreCtx *c, const OpArgs &a, OpOut &) { cv_state(c)->show_ti
 // C64_VIDEOFORMAT write: that would move sys_clk (mode_ctl) and with it the HDMI synthesizer's reference. Default NTSC (the console's VDP is the NTSC part).
 // Appended after the DFX core's four settings so their stored values keep their meaning.
 static const char *const vsys_names[] = { "NTSC (60 Hz)", "PAL (50 Hz)" };
-static const Setting settings[5] = {
+// "Pad keypad 7/8": the pads' buttons Keypad 7 / Keypad 8 send the Super Action Controller's purple (= keys 1+2+3: Front Line's grenade / jump
+// into the tank) / blue buttons (coleco_ctrl.v, PADMODE b0). Appended (6th) so stored values keep their meaning.
+static const char *const sac_names[] = { "Keypad 7, 8", "Super Action purple, blue" };
+static const Setting settings[6] = {
     { KEY_RAM, ram_names, 3, 0, WHEN_RESET, 0, &b_ram, 0, 0, 0, 0, "RAM" },
     { "Joystick ports", joy_names, 2, 0, WHEN_LIVE, 0, &b_joy, 0, "input" },
     { "Pad map", padmap_names, 2, 0, WHEN_LIVE, "pad.set_map", 0, 0, "input" },
     { "Title screen", title_names, 2, 0, WHEN_LIVE, "coleco.set_title" },
+    { "Pad keypad 7/8", sac_names, 2, 0, WHEN_LIVE, 0, &b_sac, 0, "input" },
     { "Video system", vsys_names, 2, 0, WHEN_LIVE, "coleco.set_system", 0, 0, "video" },
 };
 
@@ -69,7 +74,7 @@ static const Setting settings[5] = {
 // bit n of CV_PAD1/2 (cores/coleco/rtl/trx/coleco_ctrl.v). Default map, by position (an Xbox pad: A left fire, B right fire, X 1, Y 2, LB 3,
 // RB 4, Start *, Back #); 5..8 have no default and can be given buttons with "Map buttons"; 9 and 0 are on the C64 keyboard.
 static const char *const pad_names[16] = { "Up", "Down", "Left", "Right", "Left fire", "Right fire", "*", "#",
-                                           "1", "2", "3", "4", "5", "6", "7", "8" };
+                                           "1", "2", "3", "4", "5", "6", "7 (or purple)", "8 (or blue)" };
 static const uint8_t pad_def[16] = { PAD_SRC_UP, PAD_SRC_DOWN, PAD_SRC_LEFT, PAD_SRC_RIGHT, PAD_D3_BOTTOM, PAD_D3_RIGHT, PAD_D3_START, PAD_D3_SELECT,
                                      PAD_D3_LEFT, PAD_D3_TOP, PAD_D3_L, PAD_D3_R, PAD_SRC_NONE, PAD_SRC_NONE, PAD_SRC_NONE, PAD_SRC_NONE };
 static const PadSpec pad_spec = { { CV_PAD1, CV_PAD2 }, 16, pad_names, pad_def };
@@ -442,7 +447,7 @@ const CoreDesc coleco_desc = {
     "ColecoVision Settings",
     1,
     roms, 1,
-    settings, 5,
+    settings, 6,
     tasks, 5,
     filetypes, 5,
     media, 1,

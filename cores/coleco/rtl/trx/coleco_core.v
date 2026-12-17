@@ -72,7 +72,7 @@ module coleco_core #(
     // ---------------------------------------------------------------- the app's settings (cpu_clk) into sys_clk
     wire [7:0]  ctrl;
     wire [1:0]  r_rmode;
-    wire        r_swap, r_sg, r_v60;
+    wire        r_swap, r_sg, r_v60, r_sac;
     wire [5:0]  r_pages;
     wire [3:0]  r_bank;
     wire [15:0] r_pad1, r_pad2;
@@ -83,7 +83,7 @@ module coleco_core #(
     always @(posedge sys_clk) begin
         ctrl_s1 <= ctrl;
         ctrl_s2 <= ctrl_s1;
-        set_s1 <= {r_bank, r_pages, r_sg, r_swap, r_rmode};
+        set_s1 <= {1'b0, r_sac, r_bank, r_pages, r_sg, r_swap, r_rmode};
         set_s2 <= set_s1;
         vm_s1 <= vmode;
         vm_s2 <= vm_s1;
@@ -93,6 +93,7 @@ module coleco_core #(
     wire       sg_s    = set_s2[3];
     wire [5:0] pages_s = set_s2[9:4];
     wire [3:0] bank_s  = set_s2[13:10];
+    wire       sac_s   = set_s2[14];
     // the USB pad words: two flops, then taken when two samples agree (a word never changes inside one register write's few clocks)
     (* ASYNC_REG = "TRUE" *) reg [31:0] pad_s1 = 32'd0, pad_s2 = 32'd0;
     reg [31:0] pad_q = 32'd0;
@@ -138,7 +139,7 @@ module coleco_core #(
     wire [13:0] snd;
 
     coleco_ctrl ctl (
-        .keys(keys), .joy1(joy1), .joy2(joy2), .swap(swap_s), .pad1(pad_q[15:0]), .pad2(pad_q[31:16]), .p5_n(p5_n), .p8_n(p8_n),
+        .keys(keys), .joy1(joy1), .joy2(joy2), .swap(swap_s), .sac(sac_s), .pad1(pad_q[15:0]), .pad2(pad_q[31:16]), .p5_n(p5_n), .p8_n(p8_n),
         .p1(p1), .p2(p2), .p3(p3), .p4(p4), .p6(p6), .joy0_n(j0_n), .joy1_n(j1_n)
     );
 
@@ -243,7 +244,7 @@ module coleco_core #(
         .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata), .ack(cw_ack), .irq(cw_irq),
         .build(build), .ddr_cal(ddr_cal), .px_we(px_we), .px_re(px_re), .px_rdata(px_rdata),
         .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip), .ev_frame(ev_frame),
-        .ctrl(ctrl), .ram_mode(r_rmode), .joy_swap(r_swap), .sg1000(r_sg), .v60(r_v60), .cart_pages(r_pages), .bank(r_bank), .pad1(r_pad1), .pad2(r_pad2),
+        .ctrl(ctrl), .ram_mode(r_rmode), .joy_swap(r_swap), .sg1000(r_sg), .v60(r_v60), .sac(r_sac), .cart_pages(r_pages), .bank(r_bank), .pad1(r_pad1), .pad2(r_pad2),
         .fb_base(fb_base), .fb_stride(fb_stride),
         .status(status), .frames(frames),
         .fb_latest(fb_latest), .fb_seq(fb_seq), .fb_over(fb_over)
