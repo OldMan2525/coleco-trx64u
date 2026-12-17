@@ -8,8 +8,9 @@ ColecoVision F5/settings 1 set:Title screen
 ColecoVision F5/video 0 set:Video system
 ColecoVision F5/input 0 set:Joystick ports
 ColecoVision F5/input 1 set:Pad map
-ColecoVision F5/input 2 task:Map buttons, pad 1
-ColecoVision F5/input 3 task:Map buttons, pad 2
+ColecoVision F5/input 2 set:Pad keypad 7/8
+ColecoVision F5/input 3 task:Map buttons, pad 1
+ColecoVision F5/input 4 task:Map buttons, pad 2
 ColecoVision F8/expert 0 fixed:13:Actions
 ColecoVision F8/expert 1 fixed:6:Restart core
 ColecoVision F8/expert 2 fixed:7:Return to host menu
@@ -60,6 +61,7 @@ Record Core F5/audio 0 set:Volume
 Record Core F5/audio 1 set:Tone
 Record Core F5/input 0 set:Joystick ports
 Record Core F5/input 1 set:Pad map
+Record Core F5/input 2 set:Pad keypad 7/8
 Record Core F7/settings 0 fixed:13:Storage
 Record Core F7/settings 1 set:Persist medium mounts
 Record Core F7/settings 2 set:Enter Home on Startup

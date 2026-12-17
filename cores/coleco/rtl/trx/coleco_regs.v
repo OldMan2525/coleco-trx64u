@@ -11,6 +11,7 @@
 //   0A2 JOY_SWAP RW   b0 swaps the host's joystick ports (0: C64 port 2 = player 1)
 //   0A3 SG1000   RW   b0 the machine is a Sega SG-1000 (taken at the core's next reset)
 //   0A4 STATUS   R    b0 machine in reset, b1 held (Freeze)
+//   0A7 PADMODE  RW   b0 Super Action buttons: the USB pads' keypad 7 / keypad 8 send purple (= keys 1+2+3) / blue (the app's "Pad keypad 7/8"; reset 0)
 //   0A6 VMODE    RW   b0 60 Hz idle raster and A/V scan-out (the app's Video system; reset 1 = NTSC; large core, 60 Hz menu recipe)
 //   0A5 CART_PAGES RW b5:0 (cartridge size - 1) / 16 KB, as the MiSTer top's cart_pages (3, 7, 15, 31, 63 = MegaCart)
 //   0A8-0A9 FRAMES    R   VDP frame counter (low 16 bits)
@@ -46,6 +47,7 @@ module coleco_regs (
     output wire [1:0]  ram_mode,
     output wire        joy_swap,
     output wire        sg1000,
+    output wire        sac,                         // 0A7 b0 (PADMODE): pad keypad 7/8 = Super Action purple/blue
     output wire        v60,                         // 0A6 b0 (VMODE): 60 Hz idle raster + A/V scan-out
     output wire [5:0]  cart_pages,
     output wire [3:0]  bank,
@@ -75,6 +77,7 @@ module coleco_regs (
     localparam [11:0] R_COLECO_MACHINE_STATUS = 12'h0A4;
     localparam [11:0] R_COLECO_MACHINE_CART_PAGES = 12'h0A5;
     localparam [11:0] R_COLECO_MACHINE_VMODE = 12'h0A6;
+    localparam [11:0] R_COLECO_MACHINE_PADMODE = 12'h0A7;
     localparam [11:0] R_COLECO_MACHINE_FRAMES = 12'h0A8;
     localparam [11:0] R_COLECO_BANK_BANK = 12'h0B0;
     localparam [11:0] R_COLECO_VIDEO_FB_LATEST = 12'h0C0;
@@ -88,6 +91,7 @@ module coleco_regs (
     reg [7:0]  ctrl_r = 8'h00;
     reg [1:0]  rmode_r = 2'd0;
     reg        swap_r = 1'b0, sg_r = 1'b0;
+    reg        sac_r = 1'b0;                         // PADMODE b0
     reg        vm_r = 1'b1;                          // VMODE b0, reset NTSC
     reg [5:0]  pages_r = 6'd1;
     reg [3:0]  bank_r = 4'd0;
@@ -116,6 +120,7 @@ module coleco_regs (
     assign joy_swap = swap_r;
     assign sg1000 = sg_r;
     assign v60 = vm_r;
+    assign sac = sac_r;
     assign cart_pages = pages_r;
     assign bank = bank_r;
     assign pad1 = pad1_r;
@@ -149,6 +154,7 @@ module coleco_regs (
                 R_COLECO_MACHINE_JOY_SWAP: swap_r <= wdata[0];
                 R_COLECO_MACHINE_SG1000: sg_r <= wdata[0];
                 R_COLECO_MACHINE_VMODE: vm_r <= wdata[0];
+                R_COLECO_MACHINE_PADMODE: sac_r <= wdata[0];
                 R_COLECO_MACHINE_CART_PAGES: pages_r <= wdata[5:0];
                 R_COLECO_BANK_BANK: bank_r <= wdata[3:0];
                 R_COLECO_PAD_PAD1: pad1_lo <= wdata;
@@ -195,6 +201,7 @@ module coleco_regs (
                 R_COLECO_MACHINE_JOY_SWAP: q <= {7'd0, swap_r};
                 R_COLECO_MACHINE_SG1000: q <= {7'd0, sg_r};
                 R_COLECO_MACHINE_VMODE: q <= {7'd0, vm_r};
+                R_COLECO_MACHINE_PADMODE: q <= {7'd0, sac_r};
                 R_COLECO_MACHINE_CART_PAGES: q <= {2'd0, pages_r};
                 R_COLECO_MACHINE_STATUS: q <= s_q;
                 R_COLECO_MACHINE_FRAMES: q <= f_q[7:0];

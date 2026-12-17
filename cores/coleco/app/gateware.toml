@@ -153,6 +153,11 @@ size = 0x0A
     shift = 0
     bits = 1
   [[block.property]]
+  name = "padmode"
+  offset = 0x07
+  width = 8
+  dir = "rw"   # b0 the USB pads' keypad 7 / 8 = Super Action purple (= keys 1+2+3) / blue (coleco_ctrl.v); reset 0
+  [[block.property]]
   name = "frames"
   offset = 0x08
   width = 16

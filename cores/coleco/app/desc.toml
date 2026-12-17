@@ -74,6 +74,13 @@ key = "Title screen"
 values = ["Skip", "Show"]
 apply = "coleco.set_title"
 
+# the pads' Keypad 7 / Keypad 8 buttons as the Super Action Controller's purple (= keys 1+2+3, Front Line's grenade) / blue (coleco_ctrl.v)
+[[core_setting]]
+key = "Pad keypad 7/8"
+group = "input"
+values = ["Keypad 7, 8", "Super Action purple, blue"]
+reg_bind = { reg = "coleco_machine.padmode", mask = 0x01 }
+
 # large core: PAL/NTSC through picture_set_system + VMODE b0 (the idle raster, the A/V scan-out); rix-multicore-management notes/large-core-60hz-menu-recipe.md
 [[core_setting]]
 key = "Video system"
@@ -163,7 +170,7 @@ ext = ".zip"
 [pad]
 output = "registers"
 regs = ["coleco_pad.pad1", "coleco_pad.pad2"]
-buttons = ["Up", "Down", "Left", "Right", "Left fire", "Right fire", "*", "#", "1", "2", "3", "4", "5", "6", "7", "8"]
+buttons = ["Up", "Down", "Left", "Right", "Left fire", "Right fire", "*", "#", "1", "2", "3", "4", "5", "6", "7 (or purple)", "8 (or blue)"]
 default = ["up", "down", "left", "right", "face_bottom", "face_right", "start", "select", "face_left", "face_top", "l", "r", "none", "none", "none", "none"]
 
 # ---- hotkeys (hk_defaults.h hk_console, the copy in cores/coleco/app/lib): the console takes no key of the keyboard, so the C64's map does not collide with anything. Keys as hotkeys.h:
