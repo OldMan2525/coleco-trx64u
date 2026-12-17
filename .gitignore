@@ -21,3 +21,7 @@ cores/coleco/sim/rom/
 build_*/
 coleco-synth-out/
 dist/
+*.ghw
+*.vcd
+work-obj*.cf
+__pycache__/
