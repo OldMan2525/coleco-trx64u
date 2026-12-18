@@ -4,7 +4,7 @@ ColecoVision (and Sega SG-1000) core for the "TRX64U-MultiCore" host by Alex Dam
 [ColecoVision_MiSTer](https://github.com/MiSTer-devel/ColecoVision_MiSTer). Notes: [`cores/coleco/PORTING_NOTES.txt`](cores/coleco/PORTING_NOTES.txt).
 
 From host 0.3.3 the ColecoVision lives here again, as a **large core** with its own app (Jondalar/TRX64U-MultiCore#372); MultiCore's DFX ColecoVision
-(0.3.0 to 0.3.3) is retired. **Status: experimental.** v0.3.3 hardware test: TODO(user).
+(0.3.0 to 0.3.3) is retired. **Status: experimental.** Tested on host 0.3.3 (2026-12-18).
 
 ## Install
 Download `coleco.cor` from the [Releases](../../releases/latest) page and copy it to the stick's cores folder. Host 0.3.3 or later;
