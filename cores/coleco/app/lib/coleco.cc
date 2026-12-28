@@ -391,9 +391,7 @@ static const FileType filetypes[5] = {
     { ".zip", cart_actions, 1 },
 };
 
-static const Task tasks[5] = {
-    { "Reset", "machine.cold_reset", 0, 0, true },
-    { "Reload ROMs, reset", "machine.reload_roms", 0, 0, true },
+static const Task tasks[3] = {                       // Reset and Restart Core are rows of the base (SDK 0.9.0, T366)
     { "Eject cartridge", "coleco.cart_eject", 0, 0, true },
     { "Map buttons, pad 1", "menu.pad_map_1", 0, 0, false, 0, 0, false, 0, "input" },
     { "Map buttons, pad 2", "menu.pad_map_2", 0, 0, false, 0, 0, false, 0, "input" },
@@ -448,7 +446,7 @@ const CoreDesc coleco_desc = {
     1,
     roms, 1,
     settings, 6,
-    tasks, 5,
+    tasks, 3,
     filetypes, 5,
     media, 1,
     // 272 x 236 (the VDP's 256 x 192 with its border) shown 3 x 3 (816 x 708), centred on 1920 x 1080

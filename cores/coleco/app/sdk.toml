@@ -9,13 +9,13 @@ desc_record = true
 desc = "coleco_desc"
 # T239 D17: a render build of its own (tests/coreapp/render/run.sh RENDER_CORE=coleco, step 9 of its lane): its cases of the render bench
 render = true
-# TOML A: the core's own (gateware.toml, checked against the RTL by tools/rtl_check.py) and the blocks of the host's TOML A (gateware/host.toml: the ColecoVision is a DFX core on the host's pieces) that the
-# shared drivers (hw.cc) name: the host's mode register (cart_regs), the five ICAP blocks of the loader (a partial core can return to the host) and audio_master (the host's master volume and tone: the
+# TOML A: the core's own (gateware.toml, checked against the RTL by tools/rtl_check.py) and the blocks of the host's TOML A (gateware/host.toml: the ColecoVision is built on the host's pieces) that the
+# shared drivers (hw.cc) name: the host's mode register (cart_regs), the four ICAP blocks of the loader (return to the host menu; the fifth, partition, went with the DFX cores in host 0.3.7) and audio_master (the host's master volume and tone: the
 # rows Volume and Tone). The core has no 1541 and no IEC bus, so no block of the drive window or of iec_status is named; no block of the cartridge page (c64cart), the ring (c64_debug), the DMA window (dma)
 # or cmd_if either, so board.cc runs no cartridge, ring, REU or command interface probe in this app.
 toml_a = "gateware.toml"
 base_toml_a = "host.toml"
-base_blocks = ["cart_regs", "icap_id", "icap_data", "icap_enable", "icap_count", "partition", "audio_master"]
+base_blocks = ["cart_regs", "icap_id", "icap_data", "icap_enable", "icap_count", "audio_master"]
 
 # The core's own code: its descriptor and hooks (init, release, the BIOS and cartridge operations through the 16 KB aperture, the register map, the mount slot) and zip
 # reading for .zip cartridges. Inflate is the SDK miniz tinfl compiled as a source of this library. Its files are in cores/coleco/app/lib;

@@ -39,7 +39,7 @@ module coleco_core #(
     output wire [3:0]  pix_color,
     output wire [9:0]  pix_x,
     output wire [8:0]  pix_y,
-    output wire        v60,                         // the A/V port's scan-out standard (layer2_extra av_v60): VMODE b0, synchronised
+    output wire        v60,                         // the A/V port's scan-out standard (av_v60): VMODE b0, synchronised
     output wire signed [23:0] audio_l,
     output wire signed [23:0] audio_r,
 

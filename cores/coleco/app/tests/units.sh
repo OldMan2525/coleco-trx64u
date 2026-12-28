@@ -13,18 +13,15 @@ COLES="coleco.cc coleco_zip.cc coleco_tinfl.c $BASEL"
 coleapp run coleco test_coleco.cc $COLES
 COLED="desc_check.cc overlay.cc descrec.cc $COLES"
 coleapp run coleco_memops test_memops.cc $SVC $COLED
-RARGS="$BUN/app" coleapp run coleco_descgen test_descgen.cc compiled_table.cc libfiles.cc libmenu.cc bundle.cc mediumwait.cc libload.cc libscan.cc instfiles.cc instcore.cc start.cc handover.cc menuctl.cc picklist.cc filemgr.cc menukeytab.cc menuflows.cc menuvlist.cc lineedit.cc menutree.cc freeze.cc $COLED
-# the ColecoVision's row of the host's ROM table: gen_romreq built as the ColecoVision's app, its row in the host's table
+RARGS="$BUN/app" coleapp run coleco_descgen test_descgen.cc compiled_table.cc screensvc.cc libfiles.cc libmenu.cc bundle.cc mediumwait.cc libload.cc libscan.cc instfiles.cc instcore.cc start.cc handover.cc menuctl.cc picklist.cc filemgr.cc menukeytab.cc menuflows.cc menuvlist.cc lineedit.cc menutree.cc freeze.cc $COLED
+# the ColecoVision's row of the ROM table, built from its descriptor. The host's own table (host/app/lib/romreq_table.inc) has no row of this core since MultiCore 0.3.5 (T315: the host reads
+# the .cor's description record), so the row is compared with this folder's golden/romreq_coleco.txt (UPDATE_GOLDEN=1 writes it)
 t_romreq_coleco() {
   local INC=("${INC_COLE[@]}") CORE_TESTS="$TESTS_COLE" APPLIB="$COLELIB"
   build "$T/gen_romreq_coleco" "$TESTS_COLE/gen_romreq.cc" $COLED
-  "$T/gen_romreq_coleco" > "$T/romreq_coleco.inc"
-  python3 -I - "$T/romreq_coleco.inc" "$HA/romreq_table.inc" <<'PY' || { echo "romreq_table.inc is stale: gen_romreq's rows of the ColecoVision's app are not (in this order) in host-app/software/hostapp/romreq_table.inc" >&2; exit 1; }
-import sys
-own = [l for l in open(sys.argv[1]) if not l.startswith("//")]
-host = iter(l for l in open(sys.argv[2]) if not l.startswith("//"))
-sys.exit(0 if all(any(h == r for h in host) for r in own) and own else 1)
-PY
+  "$T/gen_romreq_coleco" | { grep -v '^//' || true; } > "$T/romreq_coleco.inc"
+  [ -z "${UPDATE_GOLDEN:-}" ] || cp "$T/romreq_coleco.inc" "$TESTS_COLE/golden/romreq_coleco.txt"
+  [ -s "$T/romreq_coleco.inc" ] && diff "$TESTS_COLE/golden/romreq_coleco.txt" "$T/romreq_coleco.inc" || { echo "coleco_romreq: the ROM row differs from golden/romreq_coleco.txt" >&2; exit 1; }
   echo "test coleco_romreq: PASS"
   return 0
 }

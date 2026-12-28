@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Regenerate the ColecoVision LARGE core's own host copy (cores/coleco/mono/host) from the fork's PET large core (the model).
+"""Regenerate the ColecoVision LARGE core's own host copy (cores/coleco/mono/host) from the PET large core of TRX64U-MultiCore (the model).
 
   python3 cores/coleco/tools/gen_mono.py [--ref <TRX64U-MultiCore checkout>] [--check]
 
-Reads (read only) <ref>/cores/pet/mono/host and writes cores/coleco/mono/host: Alex's rule 'Copies instead' (tools/check_large_copies.py),
-so a host fix reaches this core by regenerating the copy from a newer tree, then rebuilding. Same logic as gen_mono.py of OldMan2525/defender-trx64u.
+Reads (read only) cores/pet/mono/host of the tag v0.3.7 in the git repository <ref> and writes cores/coleco/mono/host: Alex's rule 'Copies instead'
+(tools/check_large_copies.py). MultiCore 0.3.8 has no PET any more, so the copy comes out of git from the tag v0.3.7, the last release with it (tree id checked).
 The copy = the PET copy plus
+  bootrom_pkg.vhd    host/bootrom_core_pkg.vhd of <ref> (blob 886c4cff07, T320): the PET copy carries the host's fast-start ROM (fbd3547c), which hangs a core
+                     that is started with Core program = Flash (MultiCore #392)
   overlay.v          the two $readmemh paths point into cores/coleco/mono/host/mem/
   app_input.v, top.v, ultimate_sys.vhd   the T181 D2 hotkey mask (hk_mod_a, hk_mod_b, hk_mask; registers 0x60..0x6A) that host/ has and the PET copy lacks
                      (generic host feature, same text as host/; the coleco app may write it)
   FROM               documents this
 NOT carried over from the Vectrex's script (Vectrex-specific, portrait 424x540 / 848x1080 picture): hdmi_out.v .r_std(av_std)/.av_on, av_rgb.v (2..5 line steps,
-side bars), pix_layer.v PX_AVOPT. hdmi_out.v keeps the PET's av_v60 -> r_std choice (layer2_extra av_v60, driven by layer2_coleco.v).
+side bars), pix_layer.v PX_AVOPT. hdmi_out.v keeps the PET's av_v60 -> r_std choice (av_v60 is driven by layer2_coleco.v).
 Every regex edit must match EXACTLY once or the script stops. --check regenerates into a temp dir and diffs the whole folder against the tree.
 """
-import argparse, filecmp, os, re, shutil, sys, tempfile
+import argparse, filecmp, hashlib, io, os, shutil, subprocess, sys, tarfile, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EG = os.path.normpath(os.path.join(HERE, ".."))
@@ -135,25 +137,56 @@ def edit_sys(t):
 EDITS = {"overlay.v": edit_overlay, "app_input.v": edit_app_input, "top.v": edit_top, "ultimate_sys.vhd": edit_sys}
 
 
+PET_TAG = "v0.3.7"            # the last MultiCore release with the PET in its tree
+PET_TREE = "6b50cd7f0333cc9734b260867557494ec17af8a7"   # git tree id of its cores/pet/mono/host
+BOOTROM_BLOB = "886c4cff075681ba3df1a55db1cf78de51772815"   # git blob of host/bootrom_core_pkg.vhd (v0.3.4 .. v0.3.8)
+
+
+def core_bootrom(ref):
+    p = os.path.join(ref, "host/bootrom_core_pkg.vhd")
+    if not os.path.isfile(p):
+        sys.exit("gen_mono: %s not found (--ref must be a TRX64U-MultiCore tree of v0.3.4 or later)" % p)
+    with open(p, "rb") as f:
+        rom = f.read()
+    h = hashlib.sha1(b"blob %d\0" % len(rom) + rom).hexdigest()
+    if h != BOOTROM_BLOB:
+        sys.exit("gen_mono: host/bootrom_core_pkg.vhd is blob %s, not %s: check it is still the core boot ROM before taking it" % (h, BOOTROM_BLOB))
+    return rom
+
+
 def build(ref, out):
-    src = os.path.join(ref, "cores/pet/mono/host")
-    if not os.path.isdir(src):
-        sys.exit("gen_mono: %s not found (--ref must be a TRX64U-MultiCore tree)" % src)
+    rom = core_bootrom(ref)
+    tree = subprocess.run(["git", "-C", ref, "rev-parse", "-q", "--verify", PET_TAG + ":cores/pet/mono/host"], capture_output=True, text=True).stdout.strip()
+    if not tree:
+        sys.exit("gen_mono: %s has no tag %s with cores/pet (--ref must be a TRX64U-MultiCore clone with that tag)" % (ref, PET_TAG))
+    if tree != PET_TREE:
+        sys.exit("gen_mono: cores/pet/mono/host of %s is tree %s, not %s: the tag moved?" % (PET_TAG, tree, PET_TREE))
+    with tempfile.TemporaryDirectory() as tmp:
+        tar = subprocess.run(["git", "-C", ref, "archive", PET_TAG, "cores/pet/mono/host"], capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+            t.extractall(tmp)
+        return write_copy(os.path.join(tmp, "cores/pet/mono/host"), rom, out)
+
+
+def write_copy(src, rom, out):
     dst = os.path.join(out, "mono/host")
     if os.path.isdir(dst):
         shutil.rmtree(dst)
     shutil.copytree(src, dst)
     for name, fn in EDITS.items():
         wr(os.path.join(dst, name), fn(rd(os.path.join(src, name))))
+    with open(os.path.join(dst, "bootrom_pkg.vhd"), "wb") as f:
+        f.write(rom)
     files = sorted(os.path.relpath(os.path.join(r, f), dst) for r, _, fs in os.walk(dst) for f in fs if f != "FROM")
     frm = rd(os.path.join(src, "FROM"))
     frm = frm[:frm.index("Files:")] if "Files:" in frm else frm
-    frm = ("Copy of the host files cores/coleco/mono/build_mono.tcl reads, made by cores/coleco/tools/gen_mono.py (overlay layout: the copy is regenerated from the\n"
-           "fork's tree it is built in, so a host fix in that tree reaches this core by running the script again).\n"
-           "It is a copy of cores/pet/mono/host/ of that tree (TRX64U-MultiCore v0.3.3) plus these edits:\n"
+    frm = ("Copy of the host files cores/coleco/mono/build_mono.tcl reads, made by cores/coleco/tools/gen_mono.py from TRX64U-MultiCore.\n"
+           "It is a copy of cores/pet/mono/host/ of the tag v0.3.7 (MultiCore 0.3.8 has no PET in its tree) plus these edits:\n"
+           "- bootrom_pkg.vhd: replaced by host/bootrom_core_pkg.vhd (blob 886c4cff07, the large cores' boot ROM; the PET copy's fbd3547c is the host's fast-start\n"
+           "  ROM, which hangs a core started with Core program = Flash: T320, MultiCore #392);\n"
            "- overlay.v: the two $readmemh paths point into this folder (mem/);\n"
            "- app_input.v, top.v, ultimate_sys.vhd: the T181 D2 hotkey mask (hk_mod_a, hk_mod_b, hk_mask, registers 0x60..0x6A, byte writes), as host/ has it. The PET copy lacks it.\n"
-           "hdmi_out.v, av_rgb.v and pix_layer.v are the PET copy's, unchanged: the A/V port's standard comes from av_v60 (layer2_extra in mono/core.toml), driven by layer2_coleco.v.\n\n"
+           "hdmi_out.v, av_rgb.v and pix_layer.v are the PET copy's, unchanged: the A/V port's standard comes from av_v60 of layer 2, driven by layer2_coleco.v.\n\n"
            "--- the PET copy's FROM ---\n" + frm + "Files:\n" + "\n".join(files) + "\n")
     wr(os.path.join(dst, "FROM"), frm)
     return files

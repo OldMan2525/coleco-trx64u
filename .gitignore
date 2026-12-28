@@ -25,3 +25,4 @@ dist/
 *.vcd
 work-obj*.cf
 __pycache__/
+cores/coleco/sim/build/
