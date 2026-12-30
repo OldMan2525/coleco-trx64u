@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Registers the ColecoVision large core in a TRX64U-MultiCore 0.3.10 tree (tag v0.3.10, 2395b4d8). (For host 0.3.3 use the overlay at its tag v0.3.3: that form
+"""Registers the ColecoVision large core in a TRX64U-MultiCore 0.4.0 tree (tag v0.4.0, bc311c3b). (For host 0.3.3 use the overlay at its tag v0.3.3: that form
 also removed MultiCore's DFX ColecoVision, which left MultiCore in 0.3.5, T315.)
 Run from the root of the tree the overlay was copied into:  python3 cores/coleco/tools/register_coleco.py
 Idempotent: an edit already made is skipped; otherwise its anchor must match exactly once (else the script stops naming the file and the text, and writes nothing).
@@ -14,7 +14,7 @@ ME = "register_coleco"
 ANCHOR, LINE = "\ncores/diag\n", "cores/coleco\n"
 
 if not os.path.isfile("tools/core_toml.py") or not os.path.isfile("host/layers.txt"):
-    sys.exit("%s: run from the root of the TRX64U-MultiCore tree (v0.3.10)" % ME)
+    sys.exit("%s: run from the root of the TRX64U-MultiCore tree (v0.4.0)" % ME)
 if os.path.isdir("cores/pet") or os.path.exists("cores/coleco/core.toml"):
     sys.exit("%s: this tree has cores/pet or a DFX ColecoVision: it is a MultiCore before 0.3.8 (use the overlay's tag v0.3.3 for host 0.3.3)" % ME)
 for p in ("cores/coleco/mono/core.toml", "cores/coleco/mono/build_mono.tcl", "cores/coleco/mono/avid_pins.xdc", "cores/coleco/mono/host/FROM",
