@@ -4,8 +4,7 @@ ColecoVision (and Sega SG-1000) core for the "TRX64U-MultiCore" host by Alex Dam
 [ColecoVision_MiSTer](https://github.com/MiSTer-devel/ColecoVision_MiSTer). Notes: [`cores/coleco/PORTING_NOTES.txt`](cores/coleco/PORTING_NOTES.txt).
 
 From host 0.3.3 the ColecoVision lives here again, as a **large core** with its own app (Jondalar/TRX64U-MultiCore#372); MultiCore's DFX ColecoVision
-(0.3.0 to 0.3.3) is retired. **Status: experimental.** v0.4.0 is tested on a C64 Ultimate (XC7A50T, 2026-12-30: starts, Front Line plays). The XC7A100T file
-has not been tested on hardware yet.
+(0.3.0 to 0.3.3) is retired. **Status: experimental.** v0.4.0 is tested on a C64 Ultimate (XC7A50T, 2026-12-30: starts, Front Line plays). The XC7A100T file runs on real hardware too (2026-12-31), the same as the other one.
 
 ## Install
 Download the file for your FPGA from the [Releases](../../releases/latest) page and copy it to the stick's cores folder: `coleco.cor` for the XC7A50T (C64 Ultimate), `coleco_100T.cor` for the
